@@ -1,0 +1,343 @@
+"use client";
+
+import Link from "next/link";
+
+import { CopyButton } from "@/components/copy-button";
+import { DownloadButton } from "@/components/download-button";
+import { EmptyState } from "@/components/empty-state";
+import { FileChatPanel } from "@/components/file-chat-panel";
+import { LoadingPanel } from "@/components/loading-panel";
+import { SectionCard } from "@/components/section-card";
+import { StatusPill } from "@/components/status-pill";
+import type { CopilotConfig } from "@/lib/ai/types";
+import { useApplicationStore } from "@/lib/application-store";
+import { getApplicationById, getInsightSnapshot } from "@/lib/analytics";
+import { ui } from "@/lib/ui";
+import { formatCurrency, formatDate, formatPercent } from "@/lib/utils";
+
+const sectionLinks = [
+  ["overview", "Overview"],
+  ["timeline", "Journey Timeline"],
+  ["readiness", "File Readiness"],
+  ["documents", "Documents & Evidence"],
+  ["support", "Support Intelligence"],
+  ["actions", "Next-Best Actions"],
+  ["follow-up", "Follow-up Draft"],
+  ["themes", "CX Themes"],
+  ["chat", "File Chat"],
+] as const;
+
+export function ApplicationDetailPage({
+  applicationId,
+  copilotConfig,
+}: {
+  applicationId: string;
+  copilotConfig: CopilotConfig;
+}) {
+  const { applications, hydrated, updateActionStatus } = useApplicationStore();
+
+  if (!hydrated) {
+    return <LoadingPanel label="Loading application workspace..." />;
+  }
+
+  const application = getApplicationById(applications, applicationId);
+
+  if (!application) {
+    return (
+      <EmptyState
+        title="Application not found"
+        description="This application may not exist in the current local state. Try returning to the workbench or re-importing data."
+        ctaHref="/applications"
+        ctaLabel="Back to Applications Workbench"
+      />
+    );
+  }
+
+  const insights = getInsightSnapshot(applications);
+  const relatedRecommendations = insights.recommendations.filter((recommendation) =>
+    recommendation.affectedApplications.includes(application.customerProfile.customerName),
+  );
+  const readinessSummary = [
+    `${application.customerProfile.customerName}: ${application.readiness.label}`,
+    `Critical blockers: ${application.readiness.criticalBlockers.join(", ") || "None"}`,
+    `What must happen next: ${application.readiness.mustHappenNext.join("; ")}`,
+  ].join("\n");
+
+  return (
+    <div className="space-y-8">
+      <section className="rounded-[2.5rem] border border-slate-200 bg-white p-8 shadow-sm">
+        <div className="flex flex-col gap-5 xl:flex-row xl:items-start xl:justify-between">
+          <div className="max-w-4xl">
+            <div className="flex flex-wrap gap-2">
+              <StatusPill label={application.stage} tone="blue" />
+              <StatusPill label={application.readiness.label} tone={application.readiness.label === "Settlement prep ready" ? "green" : application.readiness.label === "Lending review ready" ? "teal" : application.readiness.label === "Customer action required" ? "amber" : "red"} />
+              <StatusPill label={application.friction.label} tone={application.friction.label === "At risk of abandonment" ? "red" : application.friction.label === "High friction" ? "amber" : "green"} />
+            </div>
+            <h1 className="mt-5 text-4xl font-semibold tracking-tight text-slate-950">
+              {application.customerProfile.customerName}
+            </h1>
+            <p className="mt-3 max-w-3xl text-lg leading-8 text-slate-700">
+              {application.primaryBlocker}
+            </p>
+            <div className="mt-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+              <OverviewStat label="Current stage" value={application.stage} />
+              <OverviewStat label="Readiness" value={`${application.readiness.percentage}%`} />
+              <OverviewStat label="Friction" value={`${application.friction.score}`} />
+              <OverviewStat label="Last activity" value={formatDate(application.lastCustomerActivityDate)} />
+            </div>
+          </div>
+          <div className="rounded-[1.75rem] border border-slate-200 bg-slate-50 p-5 xl:max-w-md">
+            <p className="text-xs font-semibold uppercase tracking-[0.22em] text-teal-800">
+              File sections
+            </p>
+            <div className="mt-4 flex flex-wrap gap-2">
+              {sectionLinks.map(([href, label]) => (
+                <a key={href} href={`#${href}`} className={ui.navInactive}>
+                  {label}
+                </a>
+              ))}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <SectionCard eyebrow="Overview" title="Application overview" description="Current stage, blocker, missing evidence, support concern, and owner context.">
+        <div id="overview" className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+          <OverviewStat label="Loan purpose" value={application.loanRequest.loanPurpose} />
+          <OverviewStat label="Requested amount" value={formatCurrency(application.loanRequest.requestedAmount)} />
+          <OverviewStat label="Property value" value={formatCurrency(application.loanRequest.estimatedPropertyValue)} />
+          <OverviewStat label="Estimated LVR" value={formatPercent(application.loanRequest.estimatedLvr)} />
+          <OverviewStat label="Days in stage" value={`${application.daysInCurrentStage}`} />
+          <OverviewStat label="Owner/team" value={application.ownerTeam} />
+          <OverviewStat label="Recommended intervention" value={application.nextBestActions[0]?.title ?? "Manual review"} />
+          <OverviewStat label="Support concern" value={application.customerConcern} />
+        </div>
+      </SectionCard>
+
+      <SectionCard eyebrow="Journey timeline" title="Current file timeline" description="Stage history, customer actions, support interactions, document events, and the current stuck point.">
+        <div id="timeline" className="space-y-4">
+          {application.journey.map((event) => (
+            <article key={event.id} className="rounded-[1.75rem] border border-slate-200 bg-slate-50 p-5">
+              <div className="flex flex-wrap items-center gap-3">
+                <StatusPill label={event.type} tone="white" />
+                <StatusPill label={event.stage} tone="teal" />
+                <span className="text-sm text-slate-700">{formatDate(event.date)}</span>
+              </div>
+              <h3 className="mt-3 text-lg font-semibold text-slate-950">{event.title}</h3>
+              <p className="mt-2 text-sm leading-6 text-slate-700">{event.detail}</p>
+            </article>
+          ))}
+        </div>
+      </SectionCard>
+
+      <SectionCard eyebrow="File readiness" title="Readiness and review blockers" description="Required documents, reviewed evidence, missing blockers, and what is needed to become lending-review ready.">
+        <div id="readiness" className="grid gap-6 xl:grid-cols-[0.85fr_1.15fr]">
+          <div className="rounded-[1.75rem] border border-slate-200 bg-slate-50 p-6">
+            <p className="text-sm font-medium text-slate-700">Readiness score</p>
+            <p className="mt-3 text-5xl font-semibold tracking-tight text-slate-950">{application.readiness.percentage}%</p>
+            <div className="mt-4 flex flex-wrap gap-2">
+              <StatusPill label={application.readiness.label} tone={application.readiness.label === "Settlement prep ready" ? "green" : application.readiness.label === "Lending review ready" ? "teal" : application.readiness.label === "Customer action required" ? "amber" : "red"} />
+              <StatusPill label="Human review required" tone="amber" />
+            </div>
+            <div className="mt-5 flex flex-wrap gap-3">
+              <CopyButton value={readinessSummary} label="Copy readiness summary" />
+              <DownloadButton value={readinessSummary} filename={`${application.id}-readiness-summary.txt`} label="Download summary" />
+            </div>
+          </div>
+          <div className="grid gap-5 md:grid-cols-2">
+            <SummaryList title="Critical blockers" items={application.readiness.criticalBlockers} empty="No critical blockers currently open." />
+            <SummaryList title="Secondary blockers" items={application.readiness.secondaryBlockers} empty="No secondary blockers currently open." />
+            <SummaryList title="What must happen next" items={application.readiness.mustHappenNext} empty="No next steps currently required." />
+            <SummaryList title="Evidence supporting the score" items={application.readiness.evidence} empty="No supporting evidence captured." />
+          </div>
+        </div>
+      </SectionCard>
+
+      <SectionCard eyebrow="Documents & evidence" title="Document readiness" description="Checklist status, blocker flags, customer guidance, dates, and rejection reasons where relevant.">
+        <div id="documents" className="space-y-6">
+          <div className="grid gap-4 md:grid-cols-3">
+            <OverviewStat label="Critical blockers" value={`${application.documents.filter((item) => item.blocker && (item.status === "Missing" || item.status === "Rejected" || item.status === "Requested")).length}`} />
+            <OverviewStat label="Secondary blockers" value={`${application.documents.filter((item) => !item.blocker && item.status === "Received").length}`} />
+            <OverviewStat label="Customer explanation" value={application.customerConcern} />
+          </div>
+          <div className={ui.tableShell}>
+            <div className="overflow-x-auto">
+              <table className="min-w-full text-left text-sm">
+                <thead className={ui.tableHead}>
+                  <tr>
+                    {["Document", "Status", "Required", "Blocker", "Customer guidance", "Last requested", "Received", "Reviewed", "Rejection reason"].map((heading) => (
+                      <th key={heading} className="px-4 py-3 font-semibold">{heading}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200">
+                  {application.documents.map((document) => (
+                    <tr key={document.id} className={ui.tableRow}>
+                      <td className="px-4 py-4">
+                        <p className="font-semibold text-slate-950">{document.name}</p>
+                        <p className="mt-1 text-slate-700">{document.type}</p>
+                      </td>
+                      <td className="px-4 py-4">{document.status}</td>
+                      <td className="px-4 py-4">{document.required ? "Required" : "Optional"}</td>
+                      <td className="px-4 py-4">{document.blocker ? "Yes" : "No"}</td>
+                      <td className="px-4 py-4 text-slate-700">{document.customerGuidanceNote}</td>
+                      <td className="px-4 py-4">{document.lastRequestedDate ? formatDate(document.lastRequestedDate) : "—"}</td>
+                      <td className="px-4 py-4">{document.receivedDate ? formatDate(document.receivedDate) : "—"}</td>
+                      <td className="px-4 py-4">{document.reviewedDate ? formatDate(document.reviewedDate) : "—"}</td>
+                      <td className="px-4 py-4 text-slate-700">{document.rejectionReason ?? "—"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </SectionCard>
+
+      <div className="grid gap-8 xl:grid-cols-[1fr_1fr]">
+        <SectionCard eyebrow="Support" title="Support notes and intelligence" description="Deterministic extraction of concern, confusion, promised action, unresolved question, theme, and next action.">
+          <div id="support" className="space-y-4">
+            {application.supportIntelligence.map((item) => (
+              <article key={item.id} className="rounded-[1.75rem] border border-slate-200 bg-slate-50 p-5">
+                <div className="flex flex-wrap gap-2">
+                  <StatusPill label={item.supportTheme} tone="blue" />
+                  <StatusPill label={`${item.frictionLevel} friction`} tone={item.frictionLevel === "High" ? "amber" : "white"} />
+                </div>
+                <h3 className="mt-4 text-lg font-semibold text-slate-950">{item.extractedConcern}</h3>
+                <div className="mt-4 grid gap-2 text-sm leading-6 text-slate-700">
+                  <p><span className="font-semibold text-slate-900">Confusion point:</span> {item.confusionPoint}</p>
+                  <p><span className="font-semibold text-slate-900">Promised action:</span> {item.promisedAction}</p>
+                  <p><span className="font-semibold text-slate-900">Unresolved question:</span> {item.unresolvedQuestion}</p>
+                  <p><span className="font-semibold text-slate-900">Next action:</span> {item.nextAction}</p>
+                  <p><span className="font-semibold text-slate-900">Metric impacted:</span> {item.metricImpacted}</p>
+                </div>
+              </article>
+            ))}
+          </div>
+        </SectionCard>
+
+        <SectionCard eyebrow="Next-best actions" title="Intervention plan" description="Mark suggestions as accepted, completed, or dismissed in local state.">
+          <div id="actions" className="space-y-4">
+            {application.nextBestActions.map((action) => (
+              <article key={action.id} className="rounded-[1.75rem] border border-slate-200 bg-white p-5 shadow-sm">
+                <div className="flex flex-wrap gap-2">
+                  <StatusPill label={action.priority} tone={action.priority === "Critical" ? "red" : action.priority === "High" ? "amber" : "white"} />
+                  <StatusPill label={action.status} tone={action.status === "Completed" ? "green" : action.status === "Dismissed" ? "white" : "teal"} />
+                </div>
+                <h3 className="mt-4 text-lg font-semibold text-slate-950">{action.title}</h3>
+                <p className="mt-2 text-sm leading-6 text-slate-700">{action.reason}</p>
+                <div className="mt-4 grid gap-2 text-sm leading-6 text-slate-700">
+                  <p><span className="font-semibold text-slate-900">Recommended owner:</span> {action.suggestedOwner}</p>
+                  <p><span className="font-semibold text-slate-900">Customer impact:</span> {action.customerImpact}</p>
+                  <p><span className="font-semibold text-slate-900">Metric impacted:</span> {action.metricImpacted}</p>
+                  {action.dueDate ? <p><span className="font-semibold text-slate-900">Due date:</span> {formatDate(action.dueDate)}</p> : null}
+                </div>
+                <div className="mt-4 flex flex-wrap gap-2">
+                  {(["Accepted", "Completed", "Dismissed"] as const).map((status) => (
+                    <button key={status} type="button" onClick={() => updateActionStatus(application.id, action.id, status)} className={ui.buttonSecondary}>
+                      Mark {status.toLowerCase()}
+                    </button>
+                  ))}
+                </div>
+              </article>
+            ))}
+          </div>
+        </SectionCard>
+      </div>
+
+      <SectionCard eyebrow="Follow-up draft" title="Customer-facing draft" description="Specific draft generated from stage, blockers, support concern, and next-best action.">
+        <div id="follow-up" className="grid gap-6 xl:grid-cols-[0.75fr_1.25fr]">
+          <div className="rounded-[1.75rem] border border-slate-200 bg-slate-50 p-5">
+            <p className="text-sm font-medium text-slate-700">Draft type</p>
+            <p className="mt-2 text-2xl font-semibold text-slate-950">{application.followUpDraft.type}</p>
+            <p className="mt-3 text-sm leading-6 text-slate-700">Subject: {application.followUpDraft.subjectLine}</p>
+            <div className="mt-5 flex flex-wrap gap-3">
+              <CopyButton value={application.followUpDraft.body} label="Copy draft" />
+              <DownloadButton value={application.followUpDraft.body} filename={`${application.id}-follow-up.txt`} label="Download draft" />
+            </div>
+          </div>
+          <div className="rounded-[1.75rem] border border-slate-200 bg-white p-6">
+            <StatusPill label="Draft" tone="blue" />
+            <p className="mt-4 text-base leading-8 text-slate-800">{application.followUpDraft.body}</p>
+          </div>
+        </div>
+      </SectionCard>
+
+      <SectionCard eyebrow="CX themes" title="Application-level CX context" description="Themes and related recommendations that explain the broader customer and product implications.">
+        <div id="themes" className="grid gap-6 xl:grid-cols-[0.9fr_1.1fr]">
+          <div className="rounded-[1.75rem] border border-slate-200 bg-slate-50 p-5">
+            <div className="flex flex-wrap gap-2">
+              {application.cxThemes.map((theme, index) => (
+                <StatusPill key={`${index}-${theme}`} label={theme} tone="blue" />
+              ))}
+            </div>
+            <p className="mt-4 text-sm leading-6 text-slate-700">{application.customerConcern}</p>
+          </div>
+          <div className="space-y-4">
+            {relatedRecommendations.length ? relatedRecommendations.map((recommendation) => (
+              <article key={recommendation.issue} className="rounded-[1.75rem] border border-slate-200 bg-white p-5 shadow-sm">
+                <div className="flex flex-wrap gap-2">
+                  <StatusPill label={recommendation.affectedStage} tone="blue" />
+                  <StatusPill label={recommendation.metricImpacted} tone="teal" />
+                </div>
+                <h3 className="mt-4 text-lg font-semibold text-slate-950">{recommendation.issue}</h3>
+                <p className="mt-2 text-sm leading-6 text-slate-700">{recommendation.evidenceSignal}</p>
+                <p className="mt-3 text-sm leading-6 text-slate-800"><span className="font-semibold text-slate-900">Recommended change:</span> {recommendation.recommendedChange}</p>
+              </article>
+            )) : (
+              <EmptyState title="No recommendation linked yet" description="This application does not currently map to a specific CX recommendation in the computed portfolio view." />
+            )}
+          </div>
+        </div>
+      </SectionCard>
+
+      <SectionCard eyebrow="File chat" title="Ask about this file" description="Grounded in the application record and the broader portfolio metrics.">
+        <div id="chat">
+          <FileChatPanel
+            application={application}
+            portfolio={applications}
+            copilotConfig={copilotConfig}
+          />
+        </div>
+      </SectionCard>
+
+      <div className="flex justify-end">
+        <Link href="/applications" className={ui.buttonPrimary}>
+          Back to Applications Workbench
+        </Link>
+      </div>
+    </div>
+  );
+}
+
+function OverviewStat({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded-[1.5rem] border border-slate-200 bg-white p-5">
+      <p className="text-sm font-medium text-slate-700">{label}</p>
+      <p className="mt-2 text-base font-semibold text-slate-950">{value}</p>
+    </div>
+  );
+}
+
+function SummaryList({
+  title,
+  items,
+  empty,
+}: {
+  title: string;
+  items: string[];
+  empty: string;
+}) {
+  return (
+    <div className="rounded-[1.5rem] border border-slate-200 bg-white p-5">
+      <p className="text-sm font-semibold text-slate-950">{title}</p>
+      <ul className="mt-4 space-y-2 text-sm leading-6 text-slate-700">
+        {(items.length ? items : [empty]).map((item, index) => (
+          <li key={`${index}-${item}`} className="rounded-2xl bg-slate-50 px-4 py-3">
+            {item}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}

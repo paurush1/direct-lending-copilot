@@ -1,0 +1,17 @@
+export const ui = {
+  buttonPrimary: "btn-primary",
+  buttonSecondary: "btn-secondary",
+  buttonSubtle: "btn-subtle",
+  navActive: "nav-pill-active",
+  navInactive: "nav-pill-inactive",
+  tabActive: "toggle-pill-active",
+  tabInactive: "toggle-pill-inactive",
+  queueActive: "queue-tile-active",
+  queueInactive: "queue-tile-inactive",
+  sectionCard: "surface-card",
+  metricCard: "surface-card",
+  mutedCard: "surface-muted",
+  tableShell: "table-shell",
+  tableHead: "table-head",
+  tableRow: "table-row",
+} as const;
