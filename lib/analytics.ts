@@ -3,13 +3,15 @@ import type {
   CohortInsight,
   DrillDownItem,
   InsightSnapshot,
+  LifecycleStage,
   MetricCardDefinition,
+  MetricFormulaDetails,
   QueueItem,
   Recommendation,
   StageStats,
 } from "@/lib/types";
 import { buildFrictionReasonInsights } from "@/lib/friction";
-import { applicationStages } from "@/lib/types";
+import { lifecycleStages, today } from "@/lib/types";
 import { average, countBy, median, percentile, unique } from "@/lib/utils";
 
 function buildHref(view: string) {
@@ -29,8 +31,65 @@ function topCounts(values: string[], hrefPrefix: string, limit = 6): DrillDownIt
     }));
 }
 
+function safeRate(numerator: number, denominator: number) {
+  if (denominator === 0) {
+    return 0;
+  }
+
+  return numerator / denominator;
+}
+
+function formatRate(numerator: number, denominator: number) {
+  return `${(safeRate(numerator, denominator) * 100).toFixed(1)}%`;
+}
+
+function daysBetween(start?: string, end?: string) {
+  if (!start || !end) {
+    return null;
+  }
+
+  return Math.max(
+    0,
+    Math.round(
+      (Date.parse(`${end}T00:00:00Z`) - Date.parse(`${start}T00:00:00Z`)) /
+        86400000,
+    ),
+  );
+}
+
+function formulaDetails({
+  label,
+  latex,
+  numerator,
+  denominator,
+  expression,
+  cohort,
+  exclusions = "None",
+}: {
+  label: string;
+  latex: string;
+  numerator?: number;
+  denominator?: number;
+  expression: string;
+  cohort: string;
+  exclusions?: string;
+}): MetricFormulaDetails {
+  return {
+    label,
+    latex,
+    numerator,
+    denominator,
+    expression,
+    cohort,
+    dateRange: `Synthetic portfolio snapshot as at ${today}`,
+    exclusions,
+    lastCalculatedAt: `${today}T00:00:00+10:00`,
+    accessibleText: `${label}: ${expression}. Cohort: ${cohort}. Exclusions: ${exclusions}.`,
+  };
+}
+
 export function getOverviewMetrics(applications: ApplicationWorkspace[]): MetricCardDefinition[] {
-  const active = applications.filter((application) => application.stage !== "Settled");
+  const active = applications.filter((application) => application.lifecycleStage !== "Settled");
   const highRisk = applications.filter(
     (application) =>
       application.friction.label === "High friction" ||
@@ -106,16 +165,34 @@ export function getOverviewMetrics(applications: ApplicationWorkspace[]): Metric
 
 export function getFunnelMetrics(applications: ApplicationWorkspace[]): MetricCardDefinition[] {
   const total = applications.length;
-  const inProgress = applications.filter((item) =>
-    ["Started", "In progress", "Documents pending", "Customer action required", "Lending specialist review", "Valuation pending"].includes(item.stage),
+  const started = applications.filter((item) => item.eventTimestamps.applicationStartedAt).length;
+  const submitted = applications.filter((item) => item.eventTimestamps.submittedAt).length;
+  const reviewReady = applications.filter((item) => item.eventTimestamps.reviewReadyAt).length;
+  const dormantOrWithdrawn = applications.filter(
+    (item) => item.operationalStatus === "Dormant" || item.operationalStatus === "Withdrawn",
   ).length;
-  const assessmentReady = applications.filter(
-    (item) => item.stage === "Assessment ready" || item.readiness.label === "Lending review ready",
-  ).length;
-  const settlementPrep = applications.filter(
-    (item) => item.stage === "Settlement preparation" || item.readiness.label === "Settlement prep ready",
-  ).length;
-  const dormant = applications.filter((item) => item.stage === "Dormant / abandoned").length;
+  const evidenceDurations = applications
+    .map((item) =>
+      daysBetween(item.eventTimestamps.submittedAt, item.eventTimestamps.evidenceCompleteAt),
+    )
+    .filter((value): value is number => value !== null);
+  const interventionCandidates = applications.filter((item) =>
+    item.nextBestActions.some((action) =>
+      ["Accepted", "Completed"].includes(action.status),
+    ),
+  );
+  const progressedWithin72Hours = interventionCandidates.filter((item) => {
+    const acceptedAction = item.nextBestActions.find((action) =>
+      ["Accepted", "Completed"].includes(action.status),
+    );
+    const dueDate = acceptedAction?.dueDate;
+    const progressDate =
+      item.eventTimestamps.reviewReadyAt ??
+      item.eventTimestamps.evidenceCompleteAt ??
+      item.lastCustomerActivityDate;
+    const delta = daysBetween(dueDate, progressDate);
+    return delta !== null && delta <= 3;
+  }).length;
 
   return [
     {
@@ -127,52 +204,86 @@ export function getFunnelMetrics(applications: ApplicationWorkspace[]): MetricCa
       href: buildHref("All active applications"),
     },
     {
-      key: "applications-in-progress",
-      title: "Applications in progress",
-      value: `${inProgress}`,
-      description: "Files moving through active application and evidence stages.",
-      formula: "Stages from Started through Valuation pending.",
+      key: "start-to-submit-conversion",
+      title: "Start-to-submit conversion",
+      value: formatRate(submitted, started),
+      description: "Share of started applications with a submitted timestamp.",
+      formula: "Submitted applications / started applications.",
+      formulaDetails: formulaDetails({
+        label: "Start-to-submit conversion",
+        latex: "\\frac{\\text{Submitted applications}}{\\text{Started applications}}",
+        numerator: submitted,
+        denominator: started,
+        expression: `${submitted} / ${started} = ${formatRate(submitted, started)}`,
+        cohort: "All synthetic applications with applicationStartedAt.",
+      }),
       href: buildHref("All active applications"),
     },
     {
-      key: "applications-assessment-ready",
-      title: "Applications assessment ready",
-      value: `${assessmentReady}`,
-      description: "Files operationally ready for review or already in assessment-ready stage.",
-      formula: "Stage is Assessment ready or readiness label is Lending review ready.",
+      key: "submit-to-review-ready-conversion",
+      title: "Submit-to-review-ready conversion",
+      value: formatRate(reviewReady, submitted),
+      description: "Share of submitted applications that reached lending-review readiness.",
+      formula: "Review-ready applications / submitted applications.",
+      formulaDetails: formulaDetails({
+        label: "Submit-to-review-ready conversion",
+        latex: "\\frac{\\text{Review-ready applications}}{\\text{Submitted applications}}",
+        numerator: reviewReady,
+        denominator: submitted,
+        expression: `${reviewReady} / ${submitted} = ${formatRate(reviewReady, submitted)}`,
+        cohort: "Submitted synthetic applications.",
+      }),
       href: buildHref("Ready for lending review"),
     },
     {
-      key: "settlement-prep-ready",
-      title: "Settlement prep ready",
-      value: `${settlementPrep}`,
-      description: "Files near final operational settlement preparation.",
-      formula: "Stage is Settlement preparation or readiness label is Settlement prep ready.",
-      href: buildHref("Settlement preparation"),
-    },
-    {
-      key: "dormant-applications",
-      title: "Dormant / abandoned",
-      value: `${dormant}`,
-      description: "Applications that need a rescue workflow or have already gone cold.",
-      formula: "Stage equals Dormant / abandoned.",
+      key: "abandonment-rate",
+      title: "Abandonment rate",
+      value: formatRate(dormantOrWithdrawn, started),
+      description: "Share of started applications currently dormant or withdrawn.",
+      formula: "Dormant or withdrawn applications / started applications.",
+      formulaDetails: formulaDetails({
+        label: "Abandonment rate",
+        latex: "\\frac{\\text{Dormant or withdrawn applications}}{\\text{Started applications}}",
+        numerator: dormantOrWithdrawn,
+        denominator: started,
+        expression: `${dormantOrWithdrawn} / ${started} = ${formatRate(dormantOrWithdrawn, started)}`,
+        cohort: "All synthetic applications with applicationStartedAt.",
+      }),
       href: buildHref("Dormant applications"),
     },
     {
-      key: "start-to-submit-proxy",
-      title: "Start-to-submit proxy",
-      value: `${Math.round(((total - dormant) / total) * 100)}%`,
-      description: "Proxy for how many started files remain active and progressing.",
-      formula: "(Total applications - dormant applications) / total applications.",
+      key: "median-time-to-evidence-complete",
+      title: "Median time to evidence complete",
+      value: `${median(evidenceDurations).toFixed(1)} days`,
+      description: "Median elapsed time from submitted to evidence-complete timestamps.",
+      formula: "Median(evidenceCompleteAt - submittedAt).",
+      formulaDetails: formulaDetails({
+        label: "Median time to evidence complete",
+        latex: "\\operatorname{median}(\\text{Evidence complete date} - \\text{Submitted date})",
+        expression: `${evidenceDurations.length} completed files; median = ${median(evidenceDurations).toFixed(1)} days`,
+        cohort: "Applications with both submittedAt and evidenceCompleteAt timestamps.",
+        exclusions: "Applications missing either submittedAt or evidenceCompleteAt.",
+      }),
       href: buildHref("All active applications"),
     },
     {
-      key: "assessment-ready-rate",
-      title: "Assessment-ready rate",
-      value: `${Math.round((assessmentReady / total) * 100)}%`,
-      description: "Share of files that are close to or already review ready.",
-      formula: "Assessment-ready applications / total applications.",
-      href: buildHref("Ready for lending review"),
+      key: "intervention-success-rate",
+      title: "Intervention success rate",
+      value: formatRate(progressedWithin72Hours, interventionCandidates.length),
+      description: "Files progressing within 72 hours after an accepted or completed intervention.",
+      formula:
+        "Applications progressing within 72 hours after intervention / applications receiving intervention.",
+      formulaDetails: formulaDetails({
+        label: "Intervention success rate",
+        latex:
+          "\\frac{\\text{Progressed within 72h after intervention}}{\\text{Applications receiving intervention}}",
+        numerator: progressedWithin72Hours,
+        denominator: interventionCandidates.length,
+        expression: `${progressedWithin72Hours} / ${interventionCandidates.length} = ${formatRate(progressedWithin72Hours, interventionCandidates.length)}`,
+        cohort: "Applications with accepted or completed next-best actions.",
+        exclusions: "Suggested/dismissed actions and files without an intervention action date.",
+      }),
+      href: "/queue",
     },
   ];
 }
@@ -429,12 +540,19 @@ export function getInterventionMetrics(
 }
 
 export function getStageStats(applications: ApplicationWorkspace[]): StageStats[] {
-  return applicationStages.map((stage) => {
-    const stageApps = applications.filter((item) => item.stage === stage);
+  return lifecycleStages.map((stage, index) => {
+    const stageApps = applications.filter((item) => item.lifecycleStage === stage);
+    const previousStage = lifecycleStages[index - 1] as LifecycleStage | undefined;
+    const previousStageApps = previousStage
+      ? applications.filter((item) => item.lifecycleStage === previousStage)
+      : [];
     const stageDays = stageApps.map((item) => item.daysInCurrentStage);
     return {
       stage,
       applications: stageApps.length,
+      percentageOfCohort: Math.round(safeRate(stageApps.length, applications.length) * 100),
+      conversionFromPrevious:
+        index === 0 ? null : Math.round(safeRate(stageApps.length, previousStageApps.length) * 100),
       averageDays: average(stageDays),
       medianDays: median(stageDays),
       percentile75Days: percentile(stageDays, 75),
@@ -454,6 +572,8 @@ export function getInterventionQueues(applications: ApplicationWorkspace[]) {
       applicationId: application.id,
       customerName: application.customerProfile.customerName,
       stage: application.stage,
+      lifecycleStage: application.lifecycleStage,
+      operationalStatus: application.operationalStatus,
       primaryBlocker: application.primaryBlocker,
       daysStuck: application.daysInCurrentStage,
       frictionLabel: application.friction.label,
@@ -476,7 +596,9 @@ export function getInterventionQueues(applications: ApplicationWorkspace[]) {
     ),
     makeQueue(
       "Customer action required",
-      applications.filter((application) => application.stage === "Customer action required"),
+      applications.filter(
+        (application) => application.operationalStatus === "Customer action required",
+      ),
       "Customer effort score proxy",
     ),
     makeQueue(
@@ -494,7 +616,7 @@ export function getInterventionQueues(applications: ApplicationWorkspace[]) {
       applications.filter(
         (application) =>
           application.readiness.label === "Lending review ready" ||
-          application.stage === "Assessment ready",
+          application.operationalStatus === "Ready for review",
       ),
       "Submission-to-assessment-ready rate",
     ),
@@ -505,7 +627,7 @@ export function getInterventionQueues(applications: ApplicationWorkspace[]) {
     ),
     makeQueue(
       "Dormant applications",
-      applications.filter((application) => application.stage === "Dormant / abandoned"),
+      applications.filter((application) => application.operationalStatus === "Dormant"),
       "Dormant application rate",
     ),
   ];
@@ -524,9 +646,9 @@ export function getInsightSnapshot(applications: ApplicationWorkspace[]): Insigh
     "/applications?search=",
     5,
   );
-  const stuckApplicationsByStage = applicationStages.map((stage) => ({
+  const stuckApplicationsByStage = lifecycleStages.map((stage) => ({
     label: stage,
-    count: applications.filter((application) => application.stage === stage).length,
+    count: applications.filter((application) => application.lifecycleStage === stage).length,
     href: `/applications?stage=${encodeURIComponent(stage)}`,
   }));
 

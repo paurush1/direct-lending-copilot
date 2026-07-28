@@ -52,6 +52,7 @@ export function MetricsDashboardPage() {
                 value={metric.value}
                 detail={metric.description}
                 formula={metric.formula}
+                formulaDetails={metric.formulaDetails}
                 href={metric.href}
               />
             ))}

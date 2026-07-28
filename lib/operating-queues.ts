@@ -84,7 +84,7 @@ export function filterApplicationsForQueue(
 ) {
   switch (queueKey) {
     case "All active applications":
-      return applications.filter((application) => application.stage !== "Settled");
+      return applications.filter((application) => application.lifecycleStage !== "Settled");
     case "High abandonment risk":
     case "Rescue now":
       return applications.filter(
@@ -95,21 +95,24 @@ export function filterApplicationsForQueue(
     case "Documents pending":
       return applications.filter((application) => application.missingDocuments.length > 0);
     case "Customer action required":
-      return applications.filter((application) => application.stage === "Customer action required");
+      return applications.filter(
+        (application) => application.operationalStatus === "Customer action required",
+      );
     case "Valuation stuck":
       return applications.filter(
         (application) =>
           application.stage === "Valuation pending" ||
+          application.operationalStatus === "Third-party action required" ||
           application.missingDocuments.includes("Valuation outcome"),
       );
     case "Ready for lending review":
       return applications.filter(
         (application) =>
           application.readiness.label === "Lending review ready" ||
-          application.stage === "Assessment ready",
+          application.operationalStatus === "Ready for review",
       );
     case "Dormant applications":
-      return applications.filter((application) => application.stage === "Dormant / abandoned");
+      return applications.filter((application) => application.operationalStatus === "Dormant");
     case "Follow-up drafts ready":
       return applications.filter((application) => Boolean(application.followUpDraft.body));
     case "SLA breached":
@@ -118,6 +121,7 @@ export function filterApplicationsForQueue(
       return applications.filter(
         (application) =>
           application.stage === "Settlement preparation" ||
+          application.lifecycleStage === "Settlement" ||
           application.readiness.label === "Settlement prep ready",
       );
     default:

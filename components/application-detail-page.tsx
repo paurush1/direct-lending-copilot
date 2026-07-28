@@ -12,6 +12,8 @@ import { StatusPill } from "@/components/status-pill";
 import type { CopilotConfig } from "@/lib/ai/types";
 import { useApplicationStore } from "@/lib/application-store";
 import { getApplicationById, getInsightSnapshot } from "@/lib/analytics";
+import { getDecisionTraceSummary } from "@/lib/decision-trace";
+import { policyPack } from "@/lib/policy-pack";
 import { ui } from "@/lib/ui";
 import { formatCurrency, formatDate, formatPercent } from "@/lib/utils";
 
@@ -22,6 +24,8 @@ const sectionLinks = [
   ["documents", "Documents & Evidence"],
   ["support", "Support Intelligence"],
   ["actions", "Next-Best Actions"],
+  ["trace", "Why Prioritised"],
+  ["policy", "Public Policy Fit"],
   ["follow-up", "Follow-up Draft"],
   ["themes", "CX Themes"],
   ["chat", "File Chat"],
@@ -62,6 +66,12 @@ export function ApplicationDetailPage({
     `Critical blockers: ${application.readiness.criticalBlockers.join(", ") || "None"}`,
     `What must happen next: ${application.readiness.mustHappenNext.join("; ")}`,
   ].join("\n");
+  const traceSummary = getDecisionTraceSummary(application);
+  const policyCounts = {
+    meets: application.policyEvaluations.filter((item) => item.result === "meets").length,
+    review: application.policyEvaluations.filter((item) => item.result === "review").length,
+    notEvaluated: application.policyEvaluations.filter((item) => item.result === "not-evaluated").length,
+  };
 
   return (
     <div className="space-y-8">
@@ -70,6 +80,8 @@ export function ApplicationDetailPage({
           <div className="max-w-4xl">
             <div className="flex flex-wrap gap-2">
               <StatusPill label={application.stage} tone="blue" />
+              <StatusPill label={application.lifecycleStage} tone="white" />
+              <StatusPill label={application.operationalStatus} tone={application.operationalStatus === "SLA breached" || application.operationalStatus === "Dormant" ? "red" : "teal"} />
               <StatusPill label={application.readiness.label} tone={application.readiness.label === "Settlement prep ready" ? "green" : application.readiness.label === "Lending review ready" ? "teal" : application.readiness.label === "Customer action required" ? "amber" : "red"} />
               <StatusPill label={application.friction.label} tone={application.friction.label === "At risk of abandonment" ? "red" : application.friction.label === "High friction" ? "amber" : "green"} />
             </div>
@@ -80,10 +92,10 @@ export function ApplicationDetailPage({
               {application.primaryBlocker}
             </p>
             <div className="mt-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-              <OverviewStat label="Current stage" value={application.stage} />
+              <OverviewStat label="Lifecycle stage" value={application.lifecycleStage} />
+              <OverviewStat label="Operational status" value={application.operationalStatus} />
               <OverviewStat label="Readiness" value={`${application.readiness.percentage}%`} />
               <OverviewStat label="Friction" value={`${application.friction.score}`} />
-              <OverviewStat label="Last activity" value={formatDate(application.lastCustomerActivityDate)} />
             </div>
           </div>
           <div className="rounded-[1.75rem] border border-slate-200 bg-slate-50 p-5 xl:max-w-md">
@@ -108,6 +120,7 @@ export function ApplicationDetailPage({
           <OverviewStat label="Property value" value={formatCurrency(application.loanRequest.estimatedPropertyValue)} />
           <OverviewStat label="Estimated LVR" value={formatPercent(application.loanRequest.estimatedLvr)} />
           <OverviewStat label="Days in stage" value={`${application.daysInCurrentStage}`} />
+          <OverviewStat label="Current blocker" value={application.currentBlocker} />
           <OverviewStat label="Owner/team" value={application.ownerTeam} />
           <OverviewStat label="Recommended intervention" value={application.nextBestActions[0]?.title ?? "Manual review"} />
           <OverviewStat label="Support concern" value={application.customerConcern} />
@@ -244,6 +257,129 @@ export function ApplicationDetailPage({
           </div>
         </SectionCard>
       </div>
+
+      <SectionCard eyebrow="Decision trace" title="Why this file is prioritised" description="Source signals, deterministic rules, calculated outputs, recommended action, and human accountability.">
+        <div id="trace" className="space-y-6">
+          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+            <OverviewStat label="Operating queue" value={application.decisionTrace.calculatedResult.operatingQueue} />
+            <OverviewStat label="Priority" value={application.decisionTrace.calculatedResult.priority} />
+            <OverviewStat label="Readiness result" value={application.decisionTrace.calculatedResult.readiness} />
+            <OverviewStat label="Friction result" value={application.decisionTrace.calculatedResult.friction} />
+          </div>
+
+          <div className="grid gap-6 xl:grid-cols-[1fr_1fr]">
+            <div className="rounded-[1.75rem] border border-slate-200 bg-slate-50 p-5">
+              <div className="flex flex-wrap items-center gap-3">
+                <StatusPill label="Draft recommendation" tone="amber" />
+                <StatusPill label="Human review required" tone="amber" />
+                <StatusPill label="No credit decision" tone="white" />
+              </div>
+              <h3 className="mt-4 text-lg font-semibold text-slate-950">
+                {application.decisionTrace.recommendedAction.action}
+              </h3>
+              <div className="mt-4 grid gap-2 text-sm leading-6 text-slate-700">
+                <p><span className="font-semibold text-slate-900">Suggested owner:</span> {application.decisionTrace.recommendedAction.suggestedOwner}</p>
+                {application.decisionTrace.recommendedAction.dueDate ? <p><span className="font-semibold text-slate-900">Due date:</span> {formatDate(application.decisionTrace.recommendedAction.dueDate)}</p> : null}
+                <p><span className="font-semibold text-slate-900">Metric impacted:</span> {application.decisionTrace.recommendedAction.metricImpacted}</p>
+                <p><span className="font-semibold text-slate-900">Accountability:</span> {application.decisionTrace.humanAccountability.note}</p>
+              </div>
+              <div className="mt-5 flex flex-wrap gap-3">
+                <CopyButton value={traceSummary} label="Copy decision trace" />
+                <DownloadButton value={traceSummary} filename={`${application.id}-decision-trace.txt`} label="Download trace" />
+              </div>
+            </div>
+
+            <div className="rounded-[1.75rem] border border-slate-200 bg-white p-5">
+              <p className="text-sm font-semibold text-slate-950">Source lineage</p>
+              <div className="mt-4 space-y-3">
+                {application.decisionTrace.sourceSignals.map((signal) => (
+                  <div key={signal.id} className="rounded-2xl border border-slate-200 bg-slate-50 p-4 text-sm leading-6 text-slate-700">
+                    <p className="font-semibold text-slate-950">{signal.sourceSystem}</p>
+                    <p>{signal.sourceRecordId}{signal.sourceEventId ? ` / ${signal.sourceEventId}` : ""}</p>
+                    <p><span className="font-semibold text-slate-900">{signal.field}:</span> {signal.value}</p>
+                    <p>Captured {formatDate(signal.capturedAt)} · Ingested {formatDate(signal.ingestedAt)}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className={ui.tableShell}>
+            <div className="overflow-x-auto">
+              <table className="min-w-full text-left text-sm">
+                <thead className={ui.tableHead}>
+                  <tr>
+                    {["Rule", "Condition", "Result", "Contribution", "Rationale"].map((heading) => (
+                      <th key={heading} className="px-4 py-3 font-semibold">{heading}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200">
+                  {application.decisionTrace.rulesTriggered.map((rule) => (
+                    <tr key={rule.ruleId} className={ui.tableRow}>
+                      <td className="px-4 py-4">
+                        <p className="font-semibold text-slate-950">{rule.ruleId}</p>
+                        <p className="mt-1 text-slate-700">{rule.ruleName}</p>
+                      </td>
+                      <td className="px-4 py-4 text-slate-700">{rule.condition}</td>
+                      <td className="px-4 py-4"><StatusPill label={rule.result} tone={rule.result === "met" ? "green" : rule.result === "review" ? "amber" : "white"} /></td>
+                      <td className="px-4 py-4 text-slate-700">{rule.contribution}</td>
+                      <td className="px-4 py-4 text-slate-700">{rule.rationale}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </SectionCard>
+
+      <SectionCard eyebrow="Policy guardrails" title="Public policy fit" description={`${policyPack.label}. ${policyPack.disclaimer}`}>
+        <div id="policy" className="space-y-6">
+          <div className="grid gap-4 md:grid-cols-3">
+            <OverviewStat label="Meets" value={`${policyCounts.meets}`} />
+            <OverviewStat label="Review required" value={`${policyCounts.review}`} />
+            <OverviewStat label="Not evaluated" value={`${policyCounts.notEvaluated}`} />
+          </div>
+          <div className={ui.tableShell}>
+            <div className="overflow-x-auto">
+              <table className="min-w-full text-left text-sm">
+                <thead className={ui.tableHead}>
+                  <tr>
+                    {["Rule", "Result", "Evidence used", "Source", "Explanation"].map((heading) => (
+                      <th key={heading} className="px-4 py-3 font-semibold">{heading}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200">
+                  {application.policyEvaluations.map((rule) => (
+                    <tr key={rule.ruleId} className={ui.tableRow}>
+                      <td className="px-4 py-4">
+                        <p className="font-semibold text-slate-950">{rule.name}</p>
+                        <p className="mt-1 text-slate-700">{rule.ruleId} · {rule.category}</p>
+                      </td>
+                      <td className="px-4 py-4">
+                        <StatusPill
+                          label={rule.result}
+                          tone={rule.result === "meets" ? "green" : rule.result === "review" ? "amber" : rule.result === "does-not-meet" ? "red" : "white"}
+                        />
+                      </td>
+                      <td className="px-4 py-4 text-slate-700">{rule.evidenceUsed.join("; ")}</td>
+                      <td className="px-4 py-4">
+                        <a href={rule.sourceUrl} target="_blank" rel="noreferrer" className="font-semibold text-teal-800 underline-offset-4 hover:text-teal-900 hover:underline">
+                          {rule.sourceName}
+                        </a>
+                        <p className="mt-1 text-slate-700">{rule.sourceType}</p>
+                      </td>
+                      <td className="px-4 py-4 text-slate-700">{rule.rationale}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </SectionCard>
 
       <SectionCard eyebrow="Follow-up draft" title="Customer-facing draft" description="Specific draft generated from stage, blockers, support concern, and next-best action.">
         <div id="follow-up" className="grid gap-6 xl:grid-cols-[0.75fr_1.25fr]">

@@ -31,6 +31,8 @@ export interface PortfolioCopilotContext {
   stageMetrics: Array<{
     stage: string;
     applications: number;
+    percentageOfCohort: number;
+    conversionFromPrevious: number | null;
     averageDays: number;
     breached: number;
   }>;
@@ -58,6 +60,8 @@ export interface PortfolioCopilotContext {
   interventionQueue: Array<{
     customerName: string;
     stage: string;
+    lifecycleStage: string;
+    operationalStatus: string;
     recommendedIntervention: string;
     metricImpacted: string;
     daysStuck: number;
@@ -65,12 +69,16 @@ export interface PortfolioCopilotContext {
   slaBreaches: Array<{
     customerName: string;
     stage: string;
+    lifecycleStage: string;
+    operationalStatus: string;
     daysInCurrentStage: number;
   }>;
   applicationSummaries: Array<{
     applicationId: string;
     customerName: string;
     stage: string;
+    lifecycleStage: string;
+    operationalStatus: string;
     readinessPercentage: number;
     readinessLabel: string;
     frictionScore: number;
@@ -80,6 +88,11 @@ export interface PortfolioCopilotContext {
     nextBestAction: string;
     supportThemes: string[];
     slaStatus: string;
+    publicPolicyFit: {
+      meets: number;
+      review: number;
+      notEvaluated: number;
+    };
   }>;
 }
 
@@ -89,6 +102,8 @@ export interface ApplicationCopilotContext {
   application: {
     customerName: string;
     stage: string;
+    lifecycleStage: string;
+    operationalStatus: string;
     readinessPercentage: number;
     readinessLabel: string;
     frictionScore: number;
@@ -103,6 +118,13 @@ export interface ApplicationCopilotContext {
     draftFollowUp: string;
     cxThemes: string[];
     readinessNextSteps: string[];
+    sourceSignals: string[];
+    publicPolicyFit: {
+      meets: number;
+      review: number;
+      notEvaluated: number;
+    };
+    decisionTrace: string[];
   };
   portfolio: PortfolioCopilotContext;
 }

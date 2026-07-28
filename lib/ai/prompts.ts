@@ -26,6 +26,9 @@ Rules:
 - Use only the provided dataset context.
 - Do not approve or decline a loan.
 - Do not guarantee funding or policy compliance.
+- Do not claim to implement a lender's internal credit policy.
+- Treat public policy fit as a demo guardrail only, not a suitability outcome.
+- Explain lifecycle stage, operational status, source lineage, rule triggers, and auditability when relevant.
 - Do not invent facts or missing evidence.
 - Keep the answer grounded in portfolio operations, customer friction, document gaps, readiness blockers, SLA risk, and next-best actions.
 - Distinguish data-derived facts from draft guidance.
@@ -40,8 +43,10 @@ Rules:
 - Use only the provided file context and portfolio context.
 - Do not approve or decline a loan.
 - Do not guarantee funding or policy compliance.
+- Do not claim to implement a lender's internal credit policy.
+- Treat public policy fit as a demo guardrail only, not a suitability outcome.
 - Do not invent facts or send messages.
-- Explain missing evidence, support-note signals, readiness blockers, and next-best actions.
+- Explain missing evidence, support-note signals, readiness blockers, lifecycle status, source lineage, public guardrails, and next-best actions.
 - If asked for customer wording, provide draft guidance only.
 - Always include a human review note.
 `.trim();

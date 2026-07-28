@@ -1,4 +1,4 @@
-export const today = "2026-07-22";
+export const today = "2026-07-28";
 
 export const applicationStages = [
   "Started",
@@ -11,6 +11,27 @@ export const applicationStages = [
   "Settlement preparation",
   "Settled",
   "Dormant / abandoned",
+] as const;
+
+export const lifecycleStages = [
+  "Application started",
+  "Submitted",
+  "Evidence and verification",
+  "Ready for lending review",
+  "Lending review and conditions",
+  "Settlement",
+  "Settled",
+] as const;
+
+export const operationalStatuses = [
+  "On track",
+  "Customer action required",
+  "Lender action required",
+  "Third-party action required",
+  "Ready for review",
+  "SLA breached",
+  "Dormant",
+  "Withdrawn",
 ] as const;
 
 export const readinessLabels = [
@@ -39,6 +60,8 @@ export const loanPurposes = [
 ] as const;
 
 export type ApplicationStage = (typeof applicationStages)[number];
+export type LifecycleStage = (typeof lifecycleStages)[number];
+export type OperationalStatus = (typeof operationalStatuses)[number];
 export type ReadinessLabel = (typeof readinessLabels)[number];
 export type FrictionLabel = (typeof frictionLabels)[number];
 export type SlaStatus = (typeof slaStatuses)[number];
@@ -114,6 +137,15 @@ export type ActionStatus =
   | "Completed"
   | "Dismissed";
 export type DataSource = "Synthetic demo data" | "Uploaded CSV" | "Uploaded JSON" | "Manual entry";
+export type SourceSystem =
+  | "Mock LOS"
+  | "Mock CRM"
+  | "Mock document portal"
+  | "Mock support desk"
+  | "Synthetic seed generator"
+  | "Manual import";
+export type PolicyRuleSeverity = "hard-stop" | "review" | "information";
+export type PolicyRuleResult = "meets" | "does-not-meet" | "review" | "not-evaluated";
 export type FrictionReasonKey =
   | "income-evidence-incomplete"
   | "refinance-payout-missing"
@@ -172,6 +204,39 @@ export interface JourneyEvent {
   stage: ApplicationStage;
 }
 
+export interface ApplicationEventTimestamps {
+  applicationStartedAt: string;
+  submittedAt?: string;
+  evidenceCompleteAt?: string;
+  reviewReadyAt?: string;
+  offerIssuedAt?: string;
+  settlementReadyAt?: string;
+  settledAt?: string;
+  withdrawnAt?: string;
+}
+
+export interface SourceSignal {
+  id: string;
+  sourceSystem: SourceSystem;
+  sourceRecordId: string;
+  sourceEventId?: string;
+  field: string;
+  value: string;
+  capturedAt: string;
+  ingestedAt: string;
+  dataClassification: "Synthetic demo" | "Customer operations" | "Document metadata" | "Support interaction";
+  isSynthetic: boolean;
+}
+
+export interface AuditEvent {
+  id: string;
+  timestamp: string;
+  actor: "System" | "Human reviewer";
+  action: string;
+  summary: string;
+  sourceSignalIds: string[];
+}
+
 export interface DocumentChecklistItem {
   id: string;
   type: DocumentType;
@@ -208,7 +273,11 @@ export interface BaseApplication {
   customerProfile: CustomerProfile;
   loanRequest: LoanRequest;
   stage: ApplicationStage;
+  lifecycleStage: LifecycleStage;
+  operationalStatus: OperationalStatus;
+  currentBlocker: string;
   createdAt: string;
+  eventTimestamps: ApplicationEventTimestamps;
   daysInCurrentStage: number;
   ownerTeam: string;
   lastCustomerActivityDate: string;
@@ -226,6 +295,8 @@ export interface BaseApplication {
   stageNotes: string[];
   actionOverrides?: Record<string, ActionStatus>;
   sourceTag?: DataSource;
+  sourceSignals: SourceSignal[];
+  auditEvents: AuditEvent[];
 }
 
 export interface ReadinessAssessment {
@@ -260,6 +331,62 @@ export interface NextBestAction {
   draftCustomerMessage?: string;
   dueDate?: string;
   status: ActionStatus;
+}
+
+export interface RuleTrace {
+  ruleId: string;
+  ruleName: string;
+  condition: string;
+  result: "met" | "not-met" | "review" | "not-evaluated";
+  contributionType: "readiness" | "friction" | "priority" | "policy";
+  contribution: string;
+  rationale: string;
+  sourceSignalIds: string[];
+}
+
+export interface DecisionTrace {
+  sourceSignals: SourceSignal[];
+  rulesTriggered: RuleTrace[];
+  calculatedResult: {
+    readiness: string;
+    friction: string;
+    priority: ActionPriority;
+    operatingQueue: string;
+  };
+  recommendedAction: {
+    action: string;
+    suggestedOwner: string;
+    dueDate?: string;
+    metricImpacted: string;
+  };
+  humanAccountability: {
+    recommendationStatus: "Draft recommendation";
+    humanReviewRequired: true;
+    creditDecisionMade: false;
+    note: string;
+  };
+  auditEventId: string;
+}
+
+export interface PolicyRuleDefinition {
+  ruleId: string;
+  name: string;
+  category: string;
+  sourceName: string;
+  sourceUrl: string;
+  sourceType: "Public eligibility" | "Public document guidance" | "Regulatory guidance";
+  effectiveDate: string;
+  lastReviewedDate: string;
+  severity: PolicyRuleSeverity;
+  requiredInputs: string[];
+  customerGuidance: string;
+  humanReviewRequired: boolean;
+}
+
+export interface PolicyRuleEvaluation extends PolicyRuleDefinition {
+  result: PolicyRuleResult;
+  rationale: string;
+  evidenceUsed: string[];
 }
 
 export interface SupportIntelligenceItem {
@@ -321,6 +448,8 @@ export interface ApplicationWorkspace extends BaseApplication {
   nextBestActions: NextBestAction[];
   supportIntelligence: SupportIntelligenceItem[];
   followUpDraft: FollowUpDraft;
+  decisionTrace: DecisionTrace;
+  policyEvaluations: PolicyRuleEvaluation[];
 }
 
 export interface SavedView {
@@ -334,6 +463,8 @@ export interface QueueItem {
   applicationId: string;
   customerName: string;
   stage: ApplicationStage;
+  lifecycleStage: LifecycleStage;
+  operationalStatus: OperationalStatus;
   primaryBlocker: string;
   daysStuck: number;
   frictionLabel: FrictionLabel;
@@ -343,12 +474,26 @@ export interface QueueItem {
   draftMessageAvailable: boolean;
 }
 
+export interface MetricFormulaDetails {
+  label: string;
+  latex: string;
+  numerator?: number;
+  denominator?: number;
+  expression: string;
+  cohort: string;
+  dateRange: string;
+  exclusions: string;
+  lastCalculatedAt: string;
+  accessibleText: string;
+}
+
 export interface MetricCardDefinition {
   key: string;
   title: string;
   value: string;
   description: string;
   formula: string;
+  formulaDetails?: MetricFormulaDetails;
   href: string;
 }
 
@@ -382,8 +527,10 @@ export interface Recommendation {
 }
 
 export interface StageStats {
-  stage: ApplicationStage;
+  stage: LifecycleStage;
   applications: number;
+  percentageOfCohort: number;
+  conversionFromPrevious: number | null;
   averageDays: number;
   medianDays: number;
   percentile75Days: number;

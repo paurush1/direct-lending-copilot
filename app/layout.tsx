@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 
 import { AppProviders } from "@/components/app-providers";
 import { AppShell } from "@/components/app-shell";
+import "katex/dist/katex.min.css";
 import "./globals.css";
 
 const manrope = Manrope({

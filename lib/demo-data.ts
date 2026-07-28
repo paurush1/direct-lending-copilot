@@ -1,4 +1,13 @@
 import { getAiProvider } from "@/lib/ai/aiProvider";
+import { buildDecisionTrace } from "@/lib/decision-trace";
+import {
+  buildSourceSignals,
+  deriveEventTimestamps,
+  deriveOperationalStatus,
+  mapLegacyStageToLifecycle,
+  normalizeLifecycleApplication,
+} from "@/lib/lifecycle";
+import { evaluatePolicyPack } from "@/lib/policy-pack";
 import { scoreFriction, scoreReadiness } from "@/lib/scoring";
 import type {
   ApplicationStage,
@@ -654,6 +663,13 @@ function buildApplication({
   const id = explicitId ?? slugify(customerName);
   const estimatedLvr = Math.round((requestedAmount / propertyValue) * 100);
   const createdAt = subtractDays(lastActivityDate, daysInCurrentStage + 4);
+  const lifecycleStage = mapLegacyStageToLifecycle(scenario.stage);
+  const eventTimestamps = deriveEventTimestamps({
+    createdAt,
+    lastCustomerActivityDate: lastActivityDate,
+    stage: scenario.stage,
+    daysInCurrentStage,
+  });
 
   const application: BaseApplication = {
     id,
@@ -706,7 +722,11 @@ function buildApplication({
       applicationOwnerTeam: ownerTeam,
     },
     stage: scenario.stage,
+    lifecycleStage,
+    operationalStatus: "On track",
+    currentBlocker: scenario.primaryBlocker,
     createdAt,
+    eventTimestamps,
     daysInCurrentStage,
     ownerTeam,
     lastCustomerActivityDate: lastActivityDate,
@@ -731,9 +751,20 @@ function buildApplication({
       `Current operational focus is ${scenario.primaryBlocker.toLowerCase()}`,
     ],
     sourceTag,
+    sourceSignals: [],
+    auditEvents: [],
   };
 
-  return application;
+  const operationalStatus = deriveOperationalStatus(application);
+  const normalizedApplication = {
+    ...application,
+    operationalStatus,
+  };
+
+  return normalizeLifecycleApplication({
+    ...normalizedApplication,
+    sourceSignals: buildSourceSignals(normalizedApplication),
+  });
 }
 
 function makeUniqueId(baseId: string, usedIds: Set<string>) {
@@ -777,6 +808,19 @@ function rekeyApplication(application: BaseApplication, nextId: string): BaseApp
       ...note,
       id: renameNestedId(note.id, application.id, nextId),
     })),
+    sourceSignals: (application.sourceSignals ?? []).map((signal) => ({
+      ...signal,
+      id: renameNestedId(signal.id, application.id, nextId),
+      sourceRecordId: signal.sourceRecordId.replace(application.id, nextId),
+      sourceEventId: signal.sourceEventId?.replace(application.id, nextId),
+    })),
+    auditEvents: (application.auditEvents ?? []).map((event) => ({
+      ...event,
+      id: renameNestedId(event.id, application.id, nextId),
+      sourceSignalIds: event.sourceSignalIds.map((signalId) =>
+        renameNestedId(signalId, application.id, nextId),
+      ),
+    })),
   };
 }
 
@@ -786,7 +830,7 @@ export function normalizeApplications(applications: BaseApplication[]) {
   return applications.map((application) => {
     const baseId = application.id || slugify(application.customerProfile.customerName);
     const nextId = makeUniqueId(baseId, usedIds);
-    return rekeyApplication(application, nextId);
+    return normalizeLifecycleApplication(rekeyApplication(application, nextId));
   });
 }
 
@@ -922,20 +966,32 @@ export function createImportedApplication(input: ManualApplicationInput, sourceT
 }
 
 export function deriveApplication(application: BaseApplication): ApplicationWorkspace {
+  const normalizedApplication = normalizeLifecycleApplication(application);
+  const readiness = scoreReadiness(normalizedApplication);
+  const friction = scoreFriction(normalizedApplication);
   const nextBestActions = aiProvider
-    .generateNextBestActions(application)
+    .generateNextBestActions(normalizedApplication)
     .map((action) => ({
       ...action,
-      status: application.actionOverrides?.[action.id] ?? action.status,
+      status: normalizedApplication.actionOverrides?.[action.id] ?? action.status,
     }));
+  const policyEvaluations = evaluatePolicyPack(normalizedApplication);
 
   return {
-    ...application,
-    readiness: scoreReadiness(application),
-    friction: scoreFriction(application),
+    ...normalizedApplication,
+    readiness,
+    friction,
     nextBestActions,
-    supportIntelligence: aiProvider.analyseSupportNotes(application),
-    followUpDraft: aiProvider.generateCustomerFollowUpDraft(application),
+    supportIntelligence: aiProvider.analyseSupportNotes(normalizedApplication),
+    followUpDraft: aiProvider.generateCustomerFollowUpDraft(normalizedApplication),
+    policyEvaluations,
+    decisionTrace: buildDecisionTrace({
+      application: normalizedApplication,
+      readiness,
+      friction,
+      nextBestActions,
+      policyEvaluations,
+    }),
   };
 }
 

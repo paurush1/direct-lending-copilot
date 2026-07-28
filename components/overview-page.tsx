@@ -3,6 +3,7 @@
 import Link from "next/link";
 
 import { LoadingPanel } from "@/components/loading-panel";
+import { LifecycleFunnel } from "@/components/lifecycle-funnel";
 import { MetricCard } from "@/components/metric-card";
 import { OperatingQueueSelector } from "@/components/operating-queue-selector";
 import { PortfolioCopilotPanel } from "@/components/portfolio-copilot-panel";
@@ -88,6 +89,14 @@ export function OverviewPage({ copilotConfig }: { copilotConfig: CopilotConfig }
       </section>
 
       <SectionCard
+        eyebrow="Lifecycle funnel"
+        title="Application journey health"
+        description="Event-based stage counts, cohort share, previous-stage conversion, dwell time, and SLA pressure."
+      >
+        <LifecycleFunnel applications={applications} />
+      </SectionCard>
+
+      <SectionCard
         eyebrow="Portfolio snapshot"
         title="Current operating metrics"
         description="Computed from the current local application dataset."
@@ -100,6 +109,7 @@ export function OverviewPage({ copilotConfig }: { copilotConfig: CopilotConfig }
               value={metric.value}
               detail={metric.description}
               formula={metric.formula}
+              formulaDetails={metric.formulaDetails}
               href={metric.href}
             />
           ))}

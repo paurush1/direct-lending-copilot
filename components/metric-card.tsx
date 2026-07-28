@@ -1,4 +1,6 @@
 import Link from "next/link";
+import { FormulaDetails } from "@/components/formula-details";
+import type { MetricFormulaDetails } from "@/lib/types";
 import { ui } from "@/lib/ui";
 
 export function MetricCard({
@@ -6,12 +8,14 @@ export function MetricCard({
   value,
   detail,
   formula,
+  formulaDetails,
   href,
 }: {
   title: string;
   value: string;
   detail: string;
   formula?: string;
+  formulaDetails?: MetricFormulaDetails;
   href?: string;
 }) {
   return (
@@ -25,7 +29,7 @@ export function MetricCard({
             <summary className="cursor-pointer font-medium text-slate-800">
               Formula
             </summary>
-            <p className="mt-2 leading-6">{formula}</p>
+            <FormulaDetails formula={formula} details={formulaDetails} />
           </details>
         ) : null}
       </div>

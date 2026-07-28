@@ -5,6 +5,7 @@ import { useMemo, useState } from "react";
 import type { ReactNode } from "react";
 
 import { EmptyState } from "@/components/empty-state";
+import { LifecycleFunnel } from "@/components/lifecycle-funnel";
 import { LoadingPanel } from "@/components/loading-panel";
 import { MetricCard } from "@/components/metric-card";
 import { OperatingQueueSelector } from "@/components/operating-queue-selector";
@@ -16,7 +17,7 @@ import {
   filterApplicationsForQueue,
   getOperatingQueueSummaries,
 } from "@/lib/operating-queues";
-import type { ApplicationWorkspace } from "@/lib/types";
+import { lifecycleStages, type ApplicationWorkspace } from "@/lib/types";
 import { ui } from "@/lib/ui";
 import { formatCurrency, formatDate, formatPercent, unique } from "@/lib/utils";
 
@@ -64,7 +65,7 @@ export function ApplicationsWorkbench({
     let next = filterApplicationsForQueue(applications, selectedView);
 
     if (stage !== "All stages") {
-      next = next.filter((application) => application.stage === stage);
+      next = next.filter((application) => application.lifecycleStage === stage);
     }
 
     if (purpose !== "All purposes") {
@@ -139,7 +140,7 @@ export function ApplicationsWorkbench({
 
   const metrics = getOverviewMetrics(applications);
   const queueSummaries = getOperatingQueueSummaries(applications);
-  const stageOptions = ["All stages", ...unique(applications.map((item) => item.stage))];
+  const stageOptions = ["All stages", ...lifecycleStages];
   const purposeOptions = ["All purposes", ...unique(applications.map((item) => item.loanRequest.loanPurpose))];
   const ownerOptions = ["All teams", ...unique(applications.map((item) => item.ownerTeam))];
 
@@ -158,10 +159,19 @@ export function ApplicationsWorkbench({
               value={metric.value}
               detail={metric.description}
               formula={metric.formula}
+              formulaDetails={metric.formulaDetails}
               href={metric.href}
             />
           ))}
         </div>
+      </SectionCard>
+
+      <SectionCard
+        eyebrow="Lifecycle funnel"
+        title="Application journey health"
+        description="Click a lifecycle stage to focus the workbench without mixing stage, status and blocker."
+      >
+        <LifecycleFunnel applications={applications} selectedStage={stage} />
       </SectionCard>
 
       <SectionCard
@@ -190,7 +200,7 @@ export function ApplicationsWorkbench({
               className="w-full rounded-2xl border border-slate-300 bg-white px-4 py-3 text-sm text-slate-900 outline-none transition focus:border-teal-700"
             />
           </InputField>
-          <SelectField label="Stage" value={stage} onChange={setStage} options={stageOptions} />
+          <SelectField label="Lifecycle stage" value={stage} onChange={setStage} options={stageOptions} />
           <SelectField label="Loan purpose" value={purpose} onChange={setPurpose} options={purposeOptions} />
           <SelectField label="Owner/team" value={owner} onChange={setOwner} options={ownerOptions} />
           <InputField label="Sort">
@@ -239,7 +249,8 @@ export function ApplicationsWorkbench({
                     <tr>
                       {[
                         "Customer",
-                        "Stage",
+                        "Lifecycle",
+                        "Status",
                         "Readiness",
                         "Friction risk",
                         "SLA",
@@ -286,7 +297,7 @@ function compareApplications(
     key === "customer"
       ? left.customerProfile.customerName
       : key === "stage"
-        ? left.stage
+        ? left.lifecycleStage
         : key === "readiness"
           ? left.readiness.percentage
           : key === "friction"
@@ -300,7 +311,7 @@ function compareApplications(
     key === "customer"
       ? right.customerProfile.customerName
       : key === "stage"
-        ? right.stage
+        ? right.lifecycleStage
         : key === "readiness"
           ? right.readiness.percentage
           : key === "friction"
@@ -376,7 +387,27 @@ function WorkbenchRow({ application }: { application: ApplicationWorkspace }) {
       </td>
       <td className="px-4 py-3.5">
         <div className="flex min-h-[4.5rem] items-center">
-          <StatusPill label={application.stage} tone="white" />
+          <div>
+            <StatusPill label={application.lifecycleStage} tone="white" />
+            <p className="mt-2 text-xs text-slate-600">Source: {application.stage}</p>
+          </div>
+        </div>
+      </td>
+      <td className="px-4 py-3.5">
+        <div className="flex min-h-[4.5rem] items-center">
+          <StatusPill
+            label={application.operationalStatus}
+            tone={
+              application.operationalStatus === "SLA breached" ||
+              application.operationalStatus === "Dormant"
+                ? "red"
+                : application.operationalStatus.includes("required")
+                  ? "amber"
+                  : application.operationalStatus === "Ready for review"
+                    ? "teal"
+                    : "green"
+            }
+          />
         </div>
       </td>
       <td className="px-4 py-3.5">
@@ -452,7 +483,8 @@ function MobileApplicationCard({ application }: { application: ApplicationWorksp
   return (
     <article className="rounded-[1.75rem] border border-slate-200 bg-white p-5 shadow-sm">
       <div className="flex flex-wrap gap-2">
-        <StatusPill label={application.stage} tone="white" />
+        <StatusPill label={application.lifecycleStage} tone="white" />
+        <StatusPill label={application.operationalStatus} tone={application.operationalStatus === "Dormant" || application.operationalStatus === "SLA breached" ? "red" : "teal"} />
         <StatusPill label={application.friction.label} tone={toneForFriction(application.friction.label)} />
       </div>
       <h3 className="mt-4 text-lg font-semibold text-slate-950">

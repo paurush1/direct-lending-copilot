@@ -30,6 +30,8 @@ export function buildPortfolioCopilotContext(
     stageMetrics: stageMetrics.map((item) => ({
       stage: item.stage,
       applications: item.applications,
+      percentageOfCohort: item.percentageOfCohort,
+      conversionFromPrevious: item.conversionFromPrevious,
       averageDays: item.averageDays,
       breached: item.breached,
     })),
@@ -49,6 +51,8 @@ export function buildPortfolioCopilotContext(
     interventionQueue: interventionQueue.map((item) => ({
       customerName: item.customerName,
       stage: item.stage,
+      lifecycleStage: item.lifecycleStage,
+      operationalStatus: item.operationalStatus,
       recommendedIntervention: item.recommendedIntervention,
       metricImpacted: item.metricImpacted,
       daysStuck: item.daysStuck,
@@ -60,12 +64,16 @@ export function buildPortfolioCopilotContext(
       .map((application) => ({
         customerName: application.customerProfile.customerName,
         stage: application.stage,
+        lifecycleStage: application.lifecycleStage,
+        operationalStatus: application.operationalStatus,
         daysInCurrentStage: application.daysInCurrentStage,
       })),
     applicationSummaries: portfolio.slice(0, 24).map((application) => ({
       applicationId: application.id,
       customerName: application.customerProfile.customerName,
       stage: application.stage,
+      lifecycleStage: application.lifecycleStage,
+      operationalStatus: application.operationalStatus,
       readinessPercentage: application.readiness.percentage,
       readinessLabel: application.readiness.label,
       frictionScore: application.friction.score,
@@ -75,6 +83,11 @@ export function buildPortfolioCopilotContext(
       nextBestAction: application.nextBestActions[0]?.title ?? "Manual review required",
       supportThemes: application.cxThemes.slice(0, 4),
       slaStatus: application.slaStatus,
+      publicPolicyFit: {
+        meets: application.policyEvaluations.filter((item) => item.result === "meets").length,
+        review: application.policyEvaluations.filter((item) => item.result === "review").length,
+        notEvaluated: application.policyEvaluations.filter((item) => item.result === "not-evaluated").length,
+      },
     })),
   };
 }
@@ -95,6 +108,8 @@ export function buildApplicationCopilotContext(
     application: {
       customerName: application.customerProfile.customerName,
       stage: application.stage,
+      lifecycleStage: application.lifecycleStage,
+      operationalStatus: application.operationalStatus,
       readinessPercentage: application.readiness.percentage,
       readinessLabel: application.readiness.label,
       frictionScore: application.friction.score,
@@ -111,6 +126,17 @@ export function buildApplicationCopilotContext(
       draftFollowUp: application.followUpDraft.body,
       cxThemes: application.cxThemes,
       readinessNextSteps: application.readiness.mustHappenNext,
+      sourceSignals: application.sourceSignals
+        .slice(0, 6)
+        .map((signal) => `${signal.sourceSystem}.${signal.field}=${signal.value}`),
+      publicPolicyFit: {
+        meets: application.policyEvaluations.filter((item) => item.result === "meets").length,
+        review: application.policyEvaluations.filter((item) => item.result === "review").length,
+        notEvaluated: application.policyEvaluations.filter((item) => item.result === "not-evaluated").length,
+      },
+      decisionTrace: application.decisionTrace.rulesTriggered
+        .slice(0, 8)
+        .map((rule) => `${rule.ruleId}: ${rule.contribution} (${rule.result})`),
     },
     portfolio: buildPortfolioCopilotContext(portfolio),
   };

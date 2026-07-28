@@ -19,5 +19,6 @@ export const navigation = [
   { href: "/upload", label: "Upload Centre" },
   { href: "/insights", label: "CX Insights" },
   { href: "/metrics", label: "Metrics Dashboard" },
+  { href: "/systems", label: "Connected Systems" },
   { href: "/settings", label: "Settings" },
 ] as const;
