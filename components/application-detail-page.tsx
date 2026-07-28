@@ -25,6 +25,7 @@ const sectionLinks = [
   ["support", "Support Intelligence"],
   ["actions", "Next-Best Actions"],
   ["trace", "Why Prioritised"],
+  ["integration", "Integration Evidence"],
   ["policy", "Public Policy Fit"],
   ["follow-up", "Follow-up Draft"],
   ["themes", "CX Themes"],
@@ -334,6 +335,63 @@ export function ApplicationDetailPage({
         </div>
       </SectionCard>
 
+      {application.integratedMetadata ? (
+        <SectionCard
+          eyebrow="Integration evidence"
+          title="Persisted source events, rules, traces and audits"
+          description="Actual records returned by the integration repository for this file."
+        >
+          <div id="integration" className="space-y-6">
+            <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+              <OverviewStat label="Source events" value={`${application.integratedMetadata.sourceEvents.length}`} />
+              <OverviewStat label="Policy evaluations" value={`${application.integratedMetadata.policyEvaluations.length}`} />
+              <OverviewStat label="Decision traces" value={`${application.integratedMetadata.decisionTraces.length}`} />
+              <OverviewStat label="Audit records" value={`${application.integratedMetadata.auditEvents.length}`} />
+            </div>
+
+            <IntegrationTable
+              title="Source events"
+              headings={["Type", "Source", "Status", "Event time"]}
+              rows={application.integratedMetadata.sourceEvents.map((event) => [
+                event.eventType,
+                `${event.sourceSystem} / ${event.sourceRecordId}`,
+                event.processingStatus,
+                formatDate(event.eventTimestamp),
+              ])}
+            />
+            <IntegrationTable
+              title="Policy evaluations"
+              headings={["Rule", "Result", "Contribution", "Rationale"]}
+              rows={application.integratedMetadata.policyEvaluations.map((rule) => [
+                `${rule.ruleId} · ${rule.ruleName}`,
+                rule.result,
+                [rule.contributionType, rule.contributionValue].filter(Boolean).join(": ") || "Recorded",
+                rule.rationale ?? "No rationale recorded.",
+              ])}
+            />
+            <IntegrationTable
+              title="Decision traces"
+              headings={["Trace", "Previous", "New", "Recommendation"]}
+              rows={application.integratedMetadata.decisionTraces.map((trace) => [
+                trace.id,
+                `${String(trace.previousState.readinessScore)}% / ${String(trace.previousState.operatingQueue)}`,
+                `${String(trace.newState.readinessScore)}% / ${String(trace.newState.operatingQueue)}`,
+                trace.recommendedAction ?? "No action recorded.",
+              ])}
+            />
+            <IntegrationTable
+              title="Audit history"
+              headings={["Audit event", "Description", "Created"]}
+              rows={application.integratedMetadata.auditEvents.map((event) => [
+                event.eventType,
+                event.description,
+                formatDate(event.createdAt),
+              ])}
+            />
+          </div>
+        </SectionCard>
+      ) : null}
+
       <SectionCard eyebrow="Policy guardrails" title="Public policy fit" description={`${policyPack.label}. ${policyPack.disclaimer}`}>
         <div id="policy" className="space-y-6">
           <div className="grid gap-4 md:grid-cols-3">
@@ -451,6 +509,56 @@ function OverviewStat({ label, value }: { label: string; value: string }) {
     <div className="rounded-[1.5rem] border border-slate-200 bg-white p-5">
       <p className="text-sm font-medium text-slate-700">{label}</p>
       <p className="mt-2 text-base font-semibold text-slate-950">{value}</p>
+    </div>
+  );
+}
+
+function IntegrationTable({
+  title,
+  headings,
+  rows,
+}: {
+  title: string;
+  headings: string[];
+  rows: string[][];
+}) {
+  return (
+    <div className={ui.tableShell}>
+      <div className="border-b border-slate-200 px-4 py-3">
+        <p className="text-sm font-semibold text-slate-950">{title}</p>
+      </div>
+      <div className="overflow-x-auto">
+        <table className="min-w-full text-left text-sm">
+          <thead className={ui.tableHead}>
+            <tr>
+              {headings.map((heading) => (
+                <th key={heading} className="px-4 py-3 font-semibold">
+                  {heading}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-200">
+            {rows.length > 0 ? (
+              rows.map((row, rowIndex) => (
+                <tr key={`${title}-${rowIndex}-${row[0]}`} className={ui.tableRow}>
+                  {row.map((cell, cellIndex) => (
+                    <td key={`${title}-${rowIndex}-${cellIndex}`} className="px-4 py-4 text-slate-700">
+                      {cell}
+                    </td>
+                  ))}
+                </tr>
+              ))
+            ) : (
+              <tr className={ui.tableRow}>
+                <td className="px-4 py-4 text-slate-700" colSpan={headings.length}>
+                  No persisted records yet.
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }

@@ -125,6 +125,12 @@ export interface ApplicationCopilotContext {
       notEvaluated: number;
     };
     decisionTrace: string[];
+    integratedEvidence?: {
+      latestSourceEvent?: string;
+      latestDecisionTrace?: string;
+      latestAuditEvent?: string;
+      persistedPolicyEvaluations: string[];
+    };
   };
   portfolio: PortfolioCopilotContext;
 }

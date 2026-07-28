@@ -303,6 +303,44 @@ export function chatWithApplicationFile(
   prompt: string,
 ): FileChatResponse {
   const lowered = prompt.toLowerCase();
+  const latestTrace = application.integratedMetadata?.decisionTraces[0];
+  const latestSourceEvent = application.integratedMetadata?.sourceEvents[0];
+  const latestAuditEvent = application.integratedMetadata?.auditEvents[0];
+
+  if (
+    latestTrace &&
+    (lowered.includes("what changed") ||
+      lowered.includes("alex morgan") ||
+      lowered.includes("why did it change"))
+  ) {
+    const metRules = latestTrace.rulesTriggered
+      .filter((rule) => rule.result === "met")
+      .map((rule) => `${rule.ruleId}: ${rule.contribution}`);
+
+    return fileResponse({
+      answer: `${application.customerProfile.customerName} changed because ${latestSourceEvent?.eventType ?? "a source event"} was processed from ${latestSourceEvent?.sourceSystem ?? "the integrated source"}. Readiness moved from ${String(latestTrace.previousState.readinessScore)}% to ${String(latestTrace.newState.readinessScore)}%, friction moved from ${String(latestTrace.previousState.frictionScore)} to ${String(latestTrace.newState.frictionScore)}, and the queue moved from ${String(latestTrace.previousState.operatingQueue)} to ${String(latestTrace.newState.operatingQueue)}.`,
+      evidence: [
+        latestSourceEvent
+          ? `Source event: ${latestSourceEvent.eventType} / ${latestSourceEvent.sourceRecordId}`
+          : "Source event persisted.",
+        latestAuditEvent
+          ? `Audit: ${latestAuditEvent.description}`
+          : "Decision trace persisted.",
+        ...metRules.slice(0, 4),
+      ],
+      missingDocuments: application.missingDocuments,
+      supportSignals: application.supportIntelligence
+        .slice(0, 3)
+        .map((item) => `${item.supportTheme}: ${item.unresolvedQuestion}`),
+      nextBestAction: latestTrace.recommendedAction ?? application.nextBestActions[0]?.title,
+      recommendedActions: [latestTrace.recommendedAction ?? "Human review required"].filter(Boolean),
+      affectedApplications: [application.customerProfile.customerName],
+      metricImpacted: "Lending-review readiness",
+      humanReviewNote: baseHumanReviewNote(),
+      disclaimer:
+        "This explains persisted operational state only. It does not approve, decline, or vary credit terms.",
+    });
+  }
 
   if (lowered.includes("why") && lowered.includes("stuck")) {
     return fileResponse({

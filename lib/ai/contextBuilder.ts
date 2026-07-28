@@ -137,6 +137,20 @@ export function buildApplicationCopilotContext(
       decisionTrace: application.decisionTrace.rulesTriggered
         .slice(0, 8)
         .map((rule) => `${rule.ruleId}: ${rule.contribution} (${rule.result})`),
+      integratedEvidence: application.integratedMetadata
+        ? {
+            latestSourceEvent: application.integratedMetadata.sourceEvents[0]
+              ? `${application.integratedMetadata.sourceEvents[0].eventType} from ${application.integratedMetadata.sourceEvents[0].sourceSystem} (${application.integratedMetadata.sourceEvents[0].processingStatus})`
+              : undefined,
+            latestDecisionTrace: application.integratedMetadata.decisionTraces[0]
+              ? `${String(application.integratedMetadata.decisionTraces[0].previousState.readinessScore)}% readiness to ${String(application.integratedMetadata.decisionTraces[0].newState.readinessScore)}%; ${String(application.integratedMetadata.decisionTraces[0].previousState.operatingQueue)} to ${String(application.integratedMetadata.decisionTraces[0].newState.operatingQueue)}`
+              : undefined,
+            latestAuditEvent: application.integratedMetadata.auditEvents[0]?.description,
+            persistedPolicyEvaluations: application.integratedMetadata.policyEvaluations
+              .slice(0, 8)
+              .map((rule) => `${rule.ruleId}: ${rule.result} - ${rule.rationale ?? "No rationale"}`),
+          }
+        : undefined,
     },
     portfolio: buildPortfolioCopilotContext(portfolio),
   };

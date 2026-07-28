@@ -2,6 +2,7 @@
 
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useMemo,
@@ -34,6 +35,8 @@ interface ApplicationStoreValue {
   rawApplications: BaseApplication[];
   hydrated: boolean;
   dataSource: DataSourceState;
+  integrationStatus: Record<string, unknown> | null;
+  refreshIntegratedApplication: () => Promise<void>;
   createApplication: (input: ManualApplicationInput) => void;
   importApplications: (applications: BaseApplication[], source: DataSource) => void;
   updateActionStatus: (
@@ -78,6 +81,22 @@ function normalizeStoredState(state: StoredState): StoredState {
   };
 }
 
+function mergeIntegratedApplications(
+  applications: BaseApplication[],
+  integratedApplications: BaseApplication[],
+) {
+  if (integratedApplications.length === 0) {
+    return applications;
+  }
+
+  const integratedIds = new Set(integratedApplications.map((application) => application.id));
+
+  return normalizeApplications([
+    ...integratedApplications,
+    ...applications.filter((application) => !integratedIds.has(application.id)),
+  ]);
+}
+
 export function ApplicationStoreProvider({ children }: { children: ReactNode }) {
   const hydrated = useSyncExternalStore(
     () => () => undefined,
@@ -100,6 +119,35 @@ export function ApplicationStoreProvider({ children }: { children: ReactNode }) 
       return buildDefaultState();
     }
   });
+  const [integratedApplications, setIntegratedApplications] = useState<BaseApplication[]>([]);
+  const [integrationStatus, setIntegrationStatus] = useState<Record<string, unknown> | null>(null);
+
+  const refreshIntegratedApplication = useCallback(async () => {
+    const statusResponse = await fetch("/api/integrations/status", { cache: "no-store" });
+    const status = await statusResponse.json();
+    setIntegrationStatus(status);
+
+    if (!statusResponse.ok || status.counts?.applications === 0) {
+      setIntegratedApplications([]);
+      return;
+    }
+
+    const applicationResponse = await fetch(
+      "/api/integrations/applications/APP-INTEGRATION-DEMO-001",
+      { cache: "no-store" },
+    );
+
+    if (!applicationResponse.ok) {
+      setIntegratedApplications([]);
+      return;
+    }
+
+    const payload = await applicationResponse.json();
+
+    if (payload.application) {
+      setIntegratedApplications([payload.application as BaseApplication]);
+    }
+  }, []);
 
   useEffect(() => {
     if (!hydrated) {
@@ -109,18 +157,36 @@ export function ApplicationStoreProvider({ children }: { children: ReactNode }) 
     window.localStorage.setItem(storageKey, JSON.stringify(state));
   }, [hydrated, state]);
 
+  useEffect(() => {
+    if (!hydrated) {
+      return;
+    }
+
+    const refreshTimer = window.setTimeout(() => {
+      void refreshIntegratedApplication();
+    }, 0);
+
+    return () => window.clearTimeout(refreshTimer);
+  }, [hydrated, refreshIntegratedApplication]);
+
   const value = useMemo<ApplicationStoreValue>(() => {
-    const applications = deriveApplications(state.applications);
+    const rawApplications = mergeIntegratedApplications(state.applications, integratedApplications);
+    const applications = deriveApplications(rawApplications);
 
     return {
       applications,
-      rawApplications: state.applications,
+      rawApplications,
       hydrated,
       dataSource: {
-        source: state.source,
+        source:
+          integratedApplications.length > 0
+            ? "Synthetic demo data"
+            : state.source,
         lastImportTime: state.lastImportTime,
         applicationCount: applications.length,
       },
+      integrationStatus,
+      refreshIntegratedApplication,
       createApplication(input) {
         setState((current) => ({
           applications: normalizeApplications([
@@ -161,7 +227,7 @@ export function ApplicationStoreProvider({ children }: { children: ReactNode }) 
         setState(buildDefaultState());
       },
     };
-  }, [hydrated, state]);
+  }, [hydrated, integratedApplications, integrationStatus, refreshIntegratedApplication, state]);
 
   return (
     <ApplicationStore.Provider value={value}>{children}</ApplicationStore.Provider>

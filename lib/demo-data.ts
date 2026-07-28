@@ -18,6 +18,7 @@ import type {
   DocumentChecklistItem,
   EmploymentType,
   ExistingCustomerStatus,
+  FrictionAssessment,
   FrictionLevel,
   IncomeType,
   LoanPurpose,
@@ -25,6 +26,7 @@ import type {
   NoteType,
   OccupancyType,
   RepaymentType,
+  ReadinessAssessment,
   SupportNote,
   ValuationStatus,
 } from "@/lib/types";
@@ -965,17 +967,90 @@ export function createImportedApplication(input: ManualApplicationInput, sourceT
   });
 }
 
+function readinessLabelForScore(score: number): ReadinessAssessment["label"] {
+  if (score >= 80) {
+    return "Lending review ready";
+  }
+
+  if (score >= 60) {
+    return "Customer action required";
+  }
+
+  return "Not ready";
+}
+
+function frictionLabelForScore(score: number): FrictionAssessment["label"] {
+  if (score >= 75) {
+    return "At risk of abandonment";
+  }
+
+  if (score >= 55) {
+    return "High friction";
+  }
+
+  if (score >= 30) {
+    return "Moderate friction";
+  }
+
+  return "Low friction";
+}
+
 export function deriveApplication(application: BaseApplication): ApplicationWorkspace {
   const normalizedApplication = normalizeLifecycleApplication(application);
-  const readiness = scoreReadiness(normalizedApplication);
-  const friction = scoreFriction(normalizedApplication);
+  const calculatedReadiness = scoreReadiness(normalizedApplication);
+  const calculatedFriction = scoreFriction(normalizedApplication);
+  const persistedState = normalizedApplication.persistedOperatingState;
+  const readiness = persistedState
+    ? {
+        ...calculatedReadiness,
+        percentage: persistedState.readinessScore,
+        label: readinessLabelForScore(persistedState.readinessScore),
+        criticalBlockers:
+          normalizedApplication.missingDocuments.length > 0
+            ? normalizedApplication.missingDocuments
+            : [],
+        mustHappenNext:
+          normalizedApplication.missingDocuments.length > 0
+            ? calculatedReadiness.mustHappenNext
+            : ["Human reviewer confirms the file is ready for lending review handoff."],
+        evidence: [
+          `Persisted integration readiness score: ${persistedState.readinessScore}%.`,
+          ...calculatedReadiness.evidence.slice(0, 3),
+        ],
+      }
+    : calculatedReadiness;
+  const friction = persistedState
+    ? {
+        ...calculatedFriction,
+        score: persistedState.frictionScore,
+        label: frictionLabelForScore(persistedState.frictionScore),
+        primaryReason: `Persisted integration friction score: ${persistedState.frictionScore}.`,
+      }
+    : calculatedFriction;
   const nextBestActions = aiProvider
     .generateNextBestActions(normalizedApplication)
     .map((action) => ({
       ...action,
+      title: persistedState?.recommendedAction ?? action.title,
+      reason: persistedState
+        ? `Latest persisted rules placed this file in ${persistedState.operatingQueue}.`
+        : action.reason,
       status: normalizedApplication.actionOverrides?.[action.id] ?? action.status,
     }));
   const policyEvaluations = evaluatePolicyPack(normalizedApplication);
+  const decisionTrace = buildDecisionTrace({
+    application: normalizedApplication,
+    readiness,
+    friction,
+    nextBestActions,
+    policyEvaluations,
+  });
+
+  if (persistedState) {
+    decisionTrace.calculatedResult.operatingQueue = persistedState.operatingQueue;
+    decisionTrace.recommendedAction.action =
+      persistedState.recommendedAction ?? decisionTrace.recommendedAction.action;
+  }
 
   return {
     ...normalizedApplication,
@@ -985,13 +1060,7 @@ export function deriveApplication(application: BaseApplication): ApplicationWork
     supportIntelligence: aiProvider.analyseSupportNotes(normalizedApplication),
     followUpDraft: aiProvider.generateCustomerFollowUpDraft(normalizedApplication),
     policyEvaluations,
-    decisionTrace: buildDecisionTrace({
-      application: normalizedApplication,
-      readiness,
-      friction,
-      nextBestActions,
-      policyEvaluations,
-    }),
+    decisionTrace,
   };
 }
 

@@ -237,6 +237,65 @@ export interface AuditEvent {
   sourceSignalIds: string[];
 }
 
+export interface IntegratedApplicationMetadata {
+  sourceEvents: Array<{
+    id: string;
+    eventType: string;
+    sourceSystem: string;
+    sourceRecordId: string;
+    processingStatus: string;
+    processingError?: string | null;
+    eventTimestamp: string;
+    processedAt?: string | null;
+    createdAt: string;
+  }>;
+  policyEvaluations: Array<{
+    id: string;
+    ruleId: string;
+    ruleName: string;
+    result: string;
+    contributionType?: string | null;
+    contributionValue?: number | null;
+    rationale?: string | null;
+    evaluatedAt: string;
+    sourceEventId?: string | null;
+  }>;
+  decisionTraces: Array<{
+    id: string;
+    sourceEventId?: string | null;
+    previousState: Record<string, unknown>;
+    newState: Record<string, unknown>;
+    rulesTriggered: Array<{
+      ruleId: string;
+      ruleName: string;
+      conditionEvaluated: string;
+      result: string;
+      contribution: string;
+      contributionValue?: number;
+      contributionType?: string;
+      rationale: string;
+    }>;
+    recommendedAction?: string | null;
+    createdAt: string;
+  }>;
+  auditEvents: Array<{
+    id: string;
+    sourceEventId?: string | null;
+    eventType: string;
+    description: string;
+    metadata?: Record<string, unknown> | null;
+    createdAt: string;
+  }>;
+  lastSyncedAt: string;
+}
+
+export interface PersistedOperatingState {
+  readinessScore: number;
+  frictionScore: number;
+  operatingQueue: string;
+  recommendedAction?: string;
+}
+
 export interface DocumentChecklistItem {
   id: string;
   type: DocumentType;
@@ -297,6 +356,8 @@ export interface BaseApplication {
   sourceTag?: DataSource;
   sourceSignals: SourceSignal[];
   auditEvents: AuditEvent[];
+  integratedMetadata?: IntegratedApplicationMetadata;
+  persistedOperatingState?: PersistedOperatingState;
 }
 
 export interface ReadinessAssessment {
