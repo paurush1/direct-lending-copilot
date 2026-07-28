@@ -79,14 +79,31 @@ export function daysSince(date: string) {
   );
 }
 
+export function parseDateInput(value: string): Date {
+  const dateOnlyMatch = /^\d{4}-\d{2}-\d{2}$/.test(value);
+  const parsed = value.includes("T")
+    ? new Date(value)
+    : new Date(`${value}T00:00:00Z`);
+
+  if (Number.isNaN(parsed.getTime())) {
+    throw new Error(`Invalid date value: ${value}`);
+  }
+
+  if (dateOnlyMatch && parsed.toISOString().slice(0, 10) !== value) {
+    throw new Error(`Invalid date value: ${value}`);
+  }
+
+  return parsed;
+}
+
 export function subtractDays(date: string, days: number) {
-  const output = new Date(`${date}T00:00:00Z`);
+  const output = parseDateInput(date);
   output.setUTCDate(output.getUTCDate() - days);
   return output.toISOString().slice(0, 10);
 }
 
 export function addDays(date: string, days: number) {
-  const output = new Date(`${date}T00:00:00Z`);
+  const output = parseDateInput(date);
   output.setUTCDate(output.getUTCDate() + days);
   return output.toISOString().slice(0, 10);
 }

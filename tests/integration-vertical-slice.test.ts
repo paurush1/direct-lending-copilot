@@ -2,11 +2,18 @@ import { describe, expect, it, beforeEach } from "vitest";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
+import { mapIntegratedSnapshotToApplication } from "@/lib/integrated-application-mapper";
+import { deriveApplication } from "@/lib/demo-data";
 import { assertValidDemoToken } from "@/lib/server/env";
 import { localIntegratedRepository } from "@/lib/server/integrations/local-repository";
-import { applyEventToSnapshot, createIntegratedDemoSeed } from "@/lib/server/integrations/processor";
+import {
+  applyEventToSnapshot,
+  buildSourceEventRecord,
+  createIntegratedDemoSeed,
+} from "@/lib/server/integrations/processor";
 import { integrationEventSchema } from "@/lib/server/integrations/schema";
 import { integratedDemoApplicationId, type IntegrationEventInput } from "@/lib/server/integrations/types";
+import { addDays } from "@/lib/utils";
 
 const reviewedDocumentEvent: IntegrationEventInput = {
   eventType: "DOCUMENT_STATUS_CHANGED",
@@ -28,6 +35,23 @@ beforeEach(async () => {
 });
 
 describe("integration vertical slice", () => {
+  it("adds days to date-only values", () => {
+    expect(addDays("2026-07-28", 2)).toBe("2026-07-30");
+  });
+
+  it("adds days to full ISO timestamp values", () => {
+    expect(addDays("2026-07-28T10:00:00.000Z", 2)).toBe("2026-07-30");
+  });
+
+  it("raises a controlled error for invalid date values", () => {
+    expect(() => addDays("not-a-real-date", 2)).toThrow(
+      "Invalid date value: not-a-real-date",
+    );
+    expect(() => addDays("2026-02-30", 2)).toThrow(
+      "Invalid date value: 2026-02-30",
+    );
+  });
+
   it("validates supported source event schemas", () => {
     expect(integrationEventSchema.parse(reviewedDocumentEvent).eventType).toBe(
       "DOCUMENT_STATUS_CHANGED",
@@ -67,6 +91,56 @@ describe("integration vertical slice", () => {
     expect(processed.rulesTriggered.some((rule) => rule.ruleId === "RULE-DOC-002" && rule.result === "met")).toBe(true);
     expect(processed.rulesTriggered.some((rule) => rule.ruleId === "RULE-READY-001" && rule.result === "met")).toBe(true);
     expect(processed.auditEvent.metadata?.creditDecisionMade).toBe(false);
+  });
+
+  it("maps an integrated source-event timestamp to a date-only last activity field", () => {
+    const seed = createIntegratedDemoSeed("2026-07-28T09:00:00.000Z");
+    const snapshotWithSourceEvent = {
+      ...seed,
+      sourceEvents: [
+        buildSourceEventRecord(
+          reviewedDocumentEvent,
+          "2026-07-28T10:05:00.000Z",
+          "event-1",
+        ),
+      ],
+    };
+    const application = mapIntegratedSnapshotToApplication(snapshotWithSourceEvent);
+
+    expect(application.lastCustomerActivityDate).toBe("2026-07-28");
+  });
+
+  it("derives an integrated application after document review without throwing", () => {
+    const seed = createIntegratedDemoSeed("2026-07-28T09:00:00.000Z");
+    const sourceEvent = buildSourceEventRecord(
+      reviewedDocumentEvent,
+      "2026-07-28T10:05:00.000Z",
+      "event-1",
+    );
+    const processed = applyEventToSnapshot({
+      snapshot: seed,
+      event: reviewedDocumentEvent,
+      sourceEventId: sourceEvent.id,
+      now: "2026-07-28T10:05:00.000Z",
+    });
+    const application = mapIntegratedSnapshotToApplication({
+      application: processed.application,
+      documents: processed.documents,
+      interactions: processed.interactions,
+      sourceEvents: [sourceEvent],
+      policyEvaluations: processed.policyEvaluations,
+      decisionTraces: [processed.decisionTrace],
+      auditEvents: [processed.auditEvent],
+    });
+
+    expect(() => deriveApplication(application)).not.toThrow();
+
+    const derived = deriveApplication(application);
+    expect(derived.readiness.percentage).toBeGreaterThanOrEqual(80);
+    expect(derived.operationalStatus).toBe("Ready for review");
+    expect(derived.decisionTrace.calculatedResult.operatingQueue).toBe(
+      "Ready for lending review",
+    );
   });
 
   it("persists source event, trace, audit and returns before/after state in local fallback", async () => {

@@ -165,7 +165,8 @@ export function mapIntegratedSnapshotToApplication(
   const primaryBlocker =
     application.primaryBlocker ??
     (missingDocuments.length > 0 ? `${missingDocuments[0]} missing` : "Ready for lending review");
-  const lastCustomerActivityDate = snapshot.sourceEvents[0]?.eventTimestamp ?? "2026-07-26";
+  const lastCustomerActivityDate =
+    (snapshot.sourceEvents[0]?.eventTimestamp ?? "2026-07-26").slice(0, 10);
   const lvr = 68;
 
   return {
