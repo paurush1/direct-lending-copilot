@@ -254,7 +254,7 @@ export function ApplicationDetailPage({
           <OverviewStat label="Source application ID" value={application.id} />
           <OverviewStat label="Ingestion run" value={application.integratedMetadata?.sourceEvents[0]?.id ?? "Foundation import"} />
           <OverviewStat label="Last synchronized" value={application.integratedMetadata?.lastSyncedAt ? formatDate(application.integratedMetadata.lastSyncedAt) : formatDate(application.lastCustomerActivityDate)} />
-          <OverviewStat label="Created or updated" value={application.sourceTag === "Synthetic LOS" ? "Generated or updated through Data Hub" : "Loaded from normalized source"} />
+          <OverviewStat label="Created or updated" value={application.sourceTag === "Synthetic LOS" ? "Generated or updated through Data Hub" : "Loaded from source record"} />
         </div>
         <div className="mt-5 flex flex-wrap gap-3">
           <Link href="/data" className={ui.buttonSecondary}>Back to Data Hub</Link>
@@ -472,7 +472,7 @@ export function ApplicationDetailPage({
       {application.integratedMetadata ? (
         <SectionCard
           eyebrow="Integration evidence"
-          title="Persisted source events, rules, traces and audits"
+          title="Source events, rules, traces and audits"
           description="Actual records returned by the integration repository for this file."
         >
           <div id="integration" className="space-y-6">
@@ -709,7 +709,7 @@ function IntegrationTable({
             ) : (
               <tr className={ui.tableRow}>
                 <td className="px-4 py-4 text-slate-700" colSpan={headings.length}>
-                  No persisted records yet.
+                  No records yet.
                 </td>
               </tr>
             )}

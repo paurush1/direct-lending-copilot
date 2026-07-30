@@ -386,7 +386,7 @@ export function mapIntegratedSnapshotToApplication(
     cxThemes: profile.cxThemes,
     stageNotes: [
       "Integrated demo record from the mock document portal and CRM slice.",
-      `Persisted operating queue: ${application.operatingQueue}.`,
+      `Operating queue: ${application.operatingQueue}.`,
     ],
     sourceTag: "Synthetic demo data",
     sourceSignals: mapSourceSignals(snapshot),

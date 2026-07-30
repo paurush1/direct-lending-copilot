@@ -373,15 +373,15 @@ export function chatWithApplicationFile(
     const outcomeType = inferIntegrationOutcomeType(metRuleIds);
 
     return fileResponse({
-      answer: `${application.customerProfile.customerName} changed because ${latestSourceEvent?.eventType ?? "a source event"} was processed from ${latestSourceEvent?.sourceSystem ?? "the integrated source"}. The event ${outcomeType}. ${changes.length ? `Persisted changes: ${changes.join("; ")}.` : "No material state movement was recorded."}`,
+      answer: `${application.customerProfile.customerName} changed because ${latestSourceEvent?.eventType ?? "a source event"} was processed from ${latestSourceEvent?.sourceSystem ?? "the integrated source"}. The event ${outcomeType}. ${changes.length ? `Operational changes: ${changes.join("; ")}.` : "No material state movement was recorded."}`,
       evidence: [
         latestSourceEvent
           ? `Source event: ${latestSourceEvent.eventType} / ${latestSourceEvent.sourceRecordId}`
-          : "Source event persisted.",
+          : "Source event recorded.",
         `Outcome type: ${outcomeType}`,
         latestAuditEvent
           ? `Audit: ${latestAuditEvent.description}`
-          : "Decision trace persisted.",
+          : "Decision trace recorded.",
         ...metRules.slice(0, 4),
       ],
       missingDocuments: application.missingDocuments,
@@ -394,7 +394,7 @@ export function chatWithApplicationFile(
       metricImpacted: "Lending-review readiness",
       humanReviewNote: baseHumanReviewNote(),
       disclaimer:
-        "This explains persisted operational state only. It does not approve, decline, or vary credit terms.",
+        "This explains operational state only. It does not approve, decline, or vary credit terms.",
     });
   }
 

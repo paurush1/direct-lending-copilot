@@ -11,7 +11,7 @@ export default function NotFound() {
           This application workspace could not be found.
         </h1>
         <p className="mt-4 text-sm leading-7 text-slate-600">
-          Try the applications workbench or import a new file through Upload Centre.
+          Try the applications workbench or import a new file through Data Hub.
         </p>
         <Link
           href="/applications"

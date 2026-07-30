@@ -41,7 +41,7 @@ export function UploadCentrePage() {
   });
 
   if (!hydrated) {
-    return <LoadingPanel label="Loading upload centre..." />;
+    return <LoadingPanel label="Loading file import..." />;
   }
 
   async function handleCsvFile(event: React.ChangeEvent<HTMLInputElement>) {
@@ -90,7 +90,7 @@ export function UploadCentrePage() {
   return (
     <div className="space-y-8">
       <SectionCard
-        eyebrow="Upload Centre"
+        eyebrow="File import"
         title="Bring new applications into the operating store"
         description="Create a file manually, upload CSV or JSON, preview parsed rows, validate required fields, and save valid records with raw-source retention."
       >

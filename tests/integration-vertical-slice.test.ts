@@ -933,6 +933,26 @@ describe("integration vertical slice", () => {
     expect(derived.decisionTrace.calculatedResult.operatingQueue).toBe("Ready for lending review");
   });
 
+  it("does not expose backend storage wording as a recommended action", () => {
+    const application = deriveApplication({
+      ...structuredClone(seedApplications[0]!),
+      persistedOperatingState: {
+        readinessScore: 52,
+        frictionScore: 89,
+        operatingQueue: "Rescue now",
+        recommendedAction: "Persisted Supabase record loaded from normalized core tables.",
+      },
+    });
+
+    expect(application.nextBestActions[0]?.title).toBe(
+      "Review the file and confirm the next customer or lending-team action.",
+    );
+    expect(application.nextBestActions[0]?.title).not.toMatch(/supabase|normalized core|persisted/i);
+    expect(application.decisionTrace.recommendedAction.action).not.toMatch(
+      /supabase|normalized core|persisted/i,
+    );
+  });
+
   it("persists all four scenario outcomes in local fallback", async () => {
     const expectations: Record<string, (result: Awaited<ReturnType<typeof localIntegratedRepository.processSourceEvent>>) => void> = {
       "payout-statement-reviewed": (result) => {

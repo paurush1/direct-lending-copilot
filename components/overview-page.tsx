@@ -57,14 +57,6 @@ export function OverviewPage({ copilotConfig }: { copilotConfig: CopilotConfig }
               View CX Insights
             </Link>
           </div>
-          <div className="mt-5 flex flex-wrap gap-3">
-            <Link href="/queue" className={ui.buttonSecondary}>
-              Open Intervention Queue
-            </Link>
-            <Link href="/upload" className={ui.buttonSecondary}>
-              Open Upload Centre
-            </Link>
-          </div>
         </div>
 
         <SectionCard

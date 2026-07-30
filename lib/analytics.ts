@@ -283,7 +283,7 @@ export function getFunnelMetrics(applications: ApplicationWorkspace[]): MetricCa
         cohort: "Applications with accepted or completed next-best actions.",
         exclusions: "Suggested/dismissed actions and files without an intervention action date.",
       }),
-      href: "/queue",
+      href: buildHref("Rescue now"),
     },
   ];
 }
@@ -494,7 +494,7 @@ export function getInterventionMetrics(
       value: `${nextActions.length}`,
       description: "Rules-assisted actions surfaced across the application portfolio.",
       formula: "Count of generated next-best actions.",
-      href: "/queue",
+      href: buildHref("All active applications"),
     },
     {
       key: "urgent-interventions",
@@ -502,7 +502,7 @@ export function getInterventionMetrics(
       value: `${urgent}`,
       description: "High-priority interventions requiring action this week or sooner.",
       formula: "Actions with High or Critical priority.",
-      href: "/queue?queue=Rescue%20now",
+      href: buildHref("Rescue now"),
     },
     {
       key: "follow-up-drafts-ready",
@@ -518,7 +518,7 @@ export function getInterventionMetrics(
       value: `${callback}`,
       description: "Applications where a callback offer is recommended as part of the next step.",
       formula: "Generated next-best actions containing callback guidance.",
-      href: "/queue?queue=Rescue%20now",
+      href: buildHref("Rescue now"),
     },
     {
       key: "estimated-support-time-saved",
@@ -526,7 +526,7 @@ export function getInterventionMetrics(
       value: `${Math.round(nextActions.length * 0.35)} hrs/week`,
       description: "Illustrative time saved from drafting and prioritisation support.",
       formula: "0.35 hours multiplied by generated next-best actions.",
-      href: "/queue",
+      href: buildHref("All active applications"),
     },
     {
       key: "estimated-applications-recoverable",
@@ -534,7 +534,7 @@ export function getInterventionMetrics(
       value: `${Math.round((urgent + draftsReady) * 0.35)}`,
       description: "Illustrative count of files likely recoverable with faster intervention.",
       formula: "35% of urgent interventions plus draft-ready files.",
-      href: "/queue?queue=Rescue%20now",
+      href: buildHref("Rescue now"),
     },
   ];
 }

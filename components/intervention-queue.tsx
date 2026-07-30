@@ -24,13 +24,13 @@ export function InterventionQueuePage({
     : queues;
 
   if (!hydrated) {
-    return <LoadingPanel label="Loading intervention queues..." />;
+    return <LoadingPanel label="Loading action queues..." />;
   }
 
   return (
     <div className="space-y-8">
       <SectionCard
-        eyebrow="Intervention Queue"
+        eyebrow="Action queues"
         title="Action-oriented customer-operations queues"
         description="This is the operating differentiator: direct digital lenders need a system that spots the stuck customer and routes the right intervention quickly."
       >

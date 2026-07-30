@@ -966,11 +966,36 @@ export function createImportedApplication(input: ManualApplicationInput, sourceT
   });
 }
 
+function cleanPersistedRecommendedAction(action?: string | null) {
+  const trimmed = action?.trim();
+
+  if (!trimmed) {
+    return undefined;
+  }
+
+  const lower = trimmed.toLowerCase();
+  const implementationLeak =
+    lower.includes("supabase") ||
+    lower.includes("normalized core") ||
+    lower.includes("normalized table") ||
+    lower.includes("normalized source") ||
+    lower.includes("persisted record") ||
+    lower.includes("database record") ||
+    lower.includes("foundation table");
+
+  return implementationLeak
+    ? "Review the file and confirm the next customer or lending-team action."
+    : trimmed;
+}
+
 export function deriveApplication(application: BaseApplication): ApplicationWorkspace {
   const normalizedApplication = normalizeLifecycleApplication(application);
   const calculatedReadiness = scoreReadiness(normalizedApplication);
   const calculatedFriction = scoreFriction(normalizedApplication);
   const persistedState = normalizedApplication.persistedOperatingState;
+  const persistedRecommendedAction = cleanPersistedRecommendedAction(
+    persistedState?.recommendedAction,
+  );
   const readiness = persistedState
     ? {
         ...calculatedReadiness,
@@ -1002,7 +1027,7 @@ export function deriveApplication(application: BaseApplication): ApplicationWork
     .generateNextBestActions(normalizedApplication)
     .map((action) => ({
       ...action,
-      title: persistedState?.recommendedAction ?? action.title,
+      title: persistedRecommendedAction ?? action.title,
       reason: persistedState
         ? `Latest operating rules place this file in ${persistedState.operatingQueue}.`
         : action.reason,
@@ -1020,7 +1045,7 @@ export function deriveApplication(application: BaseApplication): ApplicationWork
   if (persistedState) {
     decisionTrace.calculatedResult.operatingQueue = persistedState.operatingQueue;
     decisionTrace.recommendedAction.action =
-      persistedState.recommendedAction ?? decisionTrace.recommendedAction.action;
+      persistedRecommendedAction ?? decisionTrace.recommendedAction.action;
   }
 
   return {
