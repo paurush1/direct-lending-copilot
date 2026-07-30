@@ -11,7 +11,15 @@ import {
   type ReactNode,
 } from "react";
 
-import { deriveApplications, normalizeApplications, seedApplications } from "@/lib/demo-data";
+import { deriveApplications } from "@/lib/demo-data";
+import {
+  getDisplayedApplication as selectDisplayedApplication,
+  getDisplayedApplications as selectDisplayedApplications,
+  getSimulationResult as selectSimulationResult,
+  isSimulationActive as selectIsSimulationActive,
+  type ActiveRuleSimulation,
+  type DisplayedApplication,
+} from "@/lib/rules/simulation-display";
 import type {
   ActionStatus,
   ApplicationWorkspace,
@@ -22,8 +30,6 @@ import type {
 } from "@/lib/types";
 import { createImportedApplication } from "@/lib/demo-data";
 
-const storageKey = "direct-lending-copilot-v0.2";
-
 interface StoredState {
   applications: BaseApplication[];
   source: DataSource;
@@ -32,13 +38,21 @@ interface StoredState {
 
 interface ApplicationStoreValue {
   applications: ApplicationWorkspace[];
+  activeRuleSimulation: ActiveRuleSimulation | null;
+  displayedApplications: DisplayedApplication[];
   rawApplications: BaseApplication[];
   hydrated: boolean;
   dataSource: DataSourceState;
   integrationStatus: Record<string, unknown> | null;
   refreshIntegratedApplication: () => Promise<void>;
-  createApplication: (input: ManualApplicationInput) => void;
-  importApplications: (applications: BaseApplication[], source: DataSource) => void;
+  activateRuleSimulation: (simulation: ActiveRuleSimulation) => void;
+  clearRuleSimulation: () => void;
+  getDisplayedApplications: () => DisplayedApplication[];
+  getDisplayedApplication: (applicationId: string) => DisplayedApplication | null;
+  getSimulationResult: (applicationId: string) => ActiveRuleSimulation["resultsByApplicationId"][string] | null;
+  isSimulationActive: () => boolean;
+  createApplication: (input: ManualApplicationInput) => Promise<void>;
+  importApplications: (applications: BaseApplication[], source: DataSource, rawRows?: Array<Record<string, unknown>>) => Promise<void>;
   updateActionStatus: (
     applicationId: string,
     actionId: string,
@@ -51,33 +65,9 @@ const ApplicationStore = createContext<ApplicationStoreValue | null>(null);
 
 function buildDefaultState(): StoredState {
   return {
-    applications: normalizeApplications(seedApplications),
-    source: "Synthetic demo data",
+    applications: [],
+    source: "Uploaded JSON",
     lastImportTime: null,
-  };
-}
-
-function refreshSyntheticApplications(applications: BaseApplication[]) {
-  const retainedApplications = applications.filter(
-    (application) => application.sourceTag && application.sourceTag !== "Synthetic demo data",
-  );
-
-  return normalizeApplications([
-    ...retainedApplications,
-    ...seedApplications,
-  ]);
-}
-
-function normalizeStoredState(state: StoredState): StoredState {
-  const applications = state.applications.some(
-    (application) => application.sourceTag === "Synthetic demo data",
-  )
-    ? refreshSyntheticApplications(state.applications)
-    : normalizeApplications(state.applications);
-
-  return {
-    ...state,
-    applications,
   };
 }
 
@@ -85,16 +75,12 @@ function mergeIntegratedApplications(
   applications: BaseApplication[],
   integratedApplications: BaseApplication[],
 ) {
-  if (integratedApplications.length === 0) {
-    return applications;
-  }
-
   const integratedIds = new Set(integratedApplications.map((application) => application.id));
 
-  return normalizeApplications([
+  return [
     ...integratedApplications,
     ...applications.filter((application) => !integratedIds.has(application.id)),
-  ]);
+  ];
 }
 
 export function ApplicationStoreProvider({ children }: { children: ReactNode }) {
@@ -104,38 +90,25 @@ export function ApplicationStoreProvider({ children }: { children: ReactNode }) 
     () => false,
   );
   const [state, setState] = useState<StoredState>(() => {
-    if (typeof window === "undefined") {
-      return buildDefaultState();
-    }
-
-    const saved = window.localStorage.getItem(storageKey);
-    if (!saved) {
-      return buildDefaultState();
-    }
-
-    try {
-      return normalizeStoredState(JSON.parse(saved) as StoredState);
-    } catch {
-      return buildDefaultState();
-    }
+    return buildDefaultState();
   });
   const [integratedApplications, setIntegratedApplications] = useState<BaseApplication[]>([]);
   const [integrationStatus, setIntegrationStatus] = useState<Record<string, unknown> | null>(null);
+  const [activeRuleSimulation, setActiveRuleSimulation] = useState<ActiveRuleSimulation | null>(null);
 
   const refreshIntegratedApplication = useCallback(async () => {
     const statusResponse = await fetch("/api/integrations/status", { cache: "no-store" });
     const status = await statusResponse.json();
     setIntegrationStatus(status);
 
-    if (!statusResponse.ok || status.counts?.applications === 0) {
+    if (!statusResponse.ok) {
       setIntegratedApplications([]);
       return;
     }
 
-    const applicationResponse = await fetch(
-      "/api/integrations/applications/APP-INTEGRATION-DEMO-001",
-      { cache: "no-store" },
-    );
+    const applicationResponse = await fetch("/api/integrations/applications", {
+      cache: "no-store",
+    });
 
     if (!applicationResponse.ok) {
       setIntegratedApplications([]);
@@ -144,18 +117,10 @@ export function ApplicationStoreProvider({ children }: { children: ReactNode }) 
 
     const payload = await applicationResponse.json();
 
-    if (payload.application) {
-      setIntegratedApplications([payload.application as BaseApplication]);
+    if (Array.isArray(payload.applications)) {
+      setIntegratedApplications(payload.applications as BaseApplication[]);
     }
   }, []);
-
-  useEffect(() => {
-    if (!hydrated) {
-      return;
-    }
-
-    window.localStorage.setItem(storageKey, JSON.stringify(state));
-  }, [hydrated, state]);
 
   useEffect(() => {
     if (!hydrated) {
@@ -172,37 +137,93 @@ export function ApplicationStoreProvider({ children }: { children: ReactNode }) 
   const value = useMemo<ApplicationStoreValue>(() => {
     const rawApplications = mergeIntegratedApplications(state.applications, integratedApplications);
     const applications = deriveApplications(rawApplications);
+    const displayedApplications = selectDisplayedApplications(applications, activeRuleSimulation);
 
     return {
       applications,
+      activeRuleSimulation,
+      displayedApplications,
       rawApplications,
       hydrated,
       dataSource: {
         source:
           integratedApplications.length > 0
-            ? "Synthetic demo data"
+            ? "Uploaded JSON"
             : state.source,
         lastImportTime: state.lastImportTime,
         applicationCount: applications.length,
       },
       integrationStatus,
       refreshIntegratedApplication,
-      createApplication(input) {
+      activateRuleSimulation(simulation) {
+        setActiveRuleSimulation(simulation);
+      },
+      clearRuleSimulation() {
+        setActiveRuleSimulation(null);
+      },
+      getDisplayedApplications() {
+        return displayedApplications;
+      },
+      getDisplayedApplication(applicationId) {
+        return selectDisplayedApplication(applications, applicationId, activeRuleSimulation);
+      },
+      getSimulationResult(applicationId) {
+        return selectSimulationResult(activeRuleSimulation, applicationId);
+      },
+      isSimulationActive() {
+        return selectIsSimulationActive(activeRuleSimulation);
+      },
+      async createApplication(input) {
+        const application = createImportedApplication(input, "Manual entry");
+        const response = await fetch("/api/imports", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            source: "Manual entry",
+            applications: [application],
+            rawRows: [input as unknown as Record<string, unknown>],
+          }),
+        });
+
+        if (!response.ok) {
+          throw new Error("Supabase manual application import failed.");
+        }
+        const payload = await response.json();
+
+        if (!payload.committed) {
+          throw new Error("Supabase manual application import did not commit.");
+        }
+
+        await refreshIntegratedApplication();
         setState((current) => ({
-          applications: normalizeApplications([
-            createImportedApplication(input, "Manual entry"),
-            ...current.applications,
-          ]),
+          ...current,
           source: "Manual entry",
           lastImportTime: new Date().toISOString(),
         }));
       },
-      importApplications(applicationsToImport, source) {
+      async importApplications(applicationsToImport, source, rawRows) {
+        const response = await fetch("/api/imports", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            source,
+            applications: applicationsToImport,
+            rawRows,
+          }),
+        });
+
+        if (!response.ok) {
+          throw new Error("Supabase file import failed.");
+        }
+        const payload = await response.json();
+
+        if (!payload.committed) {
+          throw new Error("Supabase file import did not commit.");
+        }
+
+        await refreshIntegratedApplication();
         setState((current) => ({
-          applications: normalizeApplications([
-            ...applicationsToImport,
-            ...current.applications,
-          ]),
+          ...current,
           source,
           lastImportTime: new Date().toISOString(),
         }));
@@ -227,7 +248,14 @@ export function ApplicationStoreProvider({ children }: { children: ReactNode }) 
         setState(buildDefaultState());
       },
     };
-  }, [hydrated, integratedApplications, integrationStatus, refreshIntegratedApplication, state]);
+  }, [
+    activeRuleSimulation,
+    hydrated,
+    integratedApplications,
+    integrationStatus,
+    refreshIntegratedApplication,
+    state,
+  ]);
 
   return (
     <ApplicationStore.Provider value={value}>{children}</ApplicationStore.Provider>

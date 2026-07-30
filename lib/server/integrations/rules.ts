@@ -1,18 +1,34 @@
+import { daysSince } from "@/lib/utils";
+import {
+  evaluateScoringEngine,
+  type ScoreEngineInput,
+  type ScoreEngineResult,
+  type ScoreRuleTrace,
+} from "@/lib/scoring-engine";
 import type {
   IntegratedApplicationRecord,
   IntegratedApplicationState,
   IntegratedDocumentRecord,
   IntegratedInteractionRecord,
   IntegratedRuleResult,
+  SupportedIntegrationEventType,
 } from "@/lib/server/integrations/types";
 
 export function getApplicationState(
   application: IntegratedApplicationRecord,
   documents: IntegratedDocumentRecord[],
+  interactions: IntegratedInteractionRecord[] = [],
 ): IntegratedApplicationState {
   const payoutDocument =
     documents.find((document) => document.documentType === "Payout statement") ??
     documents.find((document) => document.blocker);
+  const documentStatuses = documents.reduce<Record<string, IntegratedDocumentRecord["status"]>>(
+    (statuses, document) => ({
+      ...statuses,
+      [document.documentName]: document.status,
+    }),
+    {},
+  );
 
   return {
     applicationId: application.id,
@@ -24,189 +40,266 @@ export function getApplicationState(
     operatingQueue: application.operatingQueue,
     primaryBlocker: application.primaryBlocker,
     documentStatus: payoutDocument?.status ?? null,
+    documentStatuses,
+    valuationStatus: application.valuationStatus,
+    interactionCount: interactions.length,
     updatedAt: application.updatedAt,
   };
+}
+
+export function scoringInputFromIntegratedSnapshot({
+  application,
+  documents,
+  interactions,
+}: {
+  application: IntegratedApplicationRecord;
+  documents: IntegratedDocumentRecord[];
+  interactions: IntegratedInteractionRecord[];
+}): ScoreEngineInput {
+  const latestInteraction = interactions
+    .slice()
+    .sort((left, right) => right.occurredAt.localeCompare(left.occurredAt))[0];
+  const unresolvedFollowUpCount = interactions.filter((interaction) =>
+    Boolean(interaction.unresolvedQuestion?.trim()),
+  ).length;
+  const incomeEvidenceIncomplete = documents.some(
+    (document) =>
+      document.status !== "Reviewed" &&
+      [
+        "Latest payslips",
+        "Bonus income evidence",
+        "Rental income statement",
+        "Lease agreement",
+      ].includes(document.documentType),
+  );
+
+  return {
+    coreApplicationComplete: true,
+    identityKycComplete: true,
+    incomeAndLiabilityEvidenceComplete: !incomeEvidenceIncomplete,
+    valuationStatus: application.valuationStatus,
+    mandatoryDocuments: documents.map((document) => ({
+      documentType: document.documentType,
+      documentName: document.documentName,
+      status: document.status,
+      required: document.required,
+      blocker: document.blocker,
+    })),
+    creditAssessmentComplete: false,
+    settlementPreparationComplete: false,
+    customerContactCount: interactions.length,
+    unresolvedQuestionPresent: unresolvedFollowUpCount > 0,
+    daysInCurrentStage: application.daysInStatus,
+    daysSinceLastCustomerActivity: latestInteraction
+      ? daysSince(latestInteraction.occurredAt.slice(0, 10))
+      : 0,
+    highFrictionSupportNotePresent: unresolvedFollowUpCount > 0,
+    unresolvedFollowUpCount,
+    rejectedDocumentPresent: documents.some((document) => document.status === "Rejected"),
+    operationalStatus: application.operationalStatus,
+  };
+}
+
+function engineTraceToIntegratedRule(rule: ScoreRuleTrace): IntegratedRuleResult {
+  return {
+    ruleId: rule.ruleId,
+    ruleName: rule.ruleName,
+    conditionEvaluated: rule.conditionEvaluated,
+    result:
+      rule.result === "met"
+        ? "met"
+        : rule.result === "not_evaluated"
+          ? "not_applicable"
+          : "not_met",
+    contribution: rule.contribution,
+    contributionType: rule.contributionType === "queue" ? "queue" : rule.contributionType,
+    rationale: rule.rationale,
+  };
+}
+
+function findRule(engineResult: ScoreEngineResult, ruleId: string) {
+  return engineResult.rulesTriggered.find((rule) => rule.ruleId === ruleId);
+}
+
+function integrationAliasRules({
+  application,
+  engineResult,
+}: {
+  application: IntegratedApplicationRecord;
+  engineResult: ScoreEngineResult;
+}): IntegratedRuleResult[] {
+  const documentRule = findRule(engineResult, "READINESS-DOCS");
+  const repeatedContactRule = findRule(engineResult, "FRICTION-CONTACT-CONFUSION");
+  const valuationRule = findRule(engineResult, "READINESS-VALUATION");
+  const multiContactRule = findRule(engineResult, "FRICTION-CONTACT-CONFUSION");
+  const stageDwellRule = findRule(engineResult, "FRICTION-DELAY-SLA");
+  const repeatedContactContribution =
+    engineResult.frictionContributions.find(
+      (contribution) => contribution.contributionId === "FRICTION-CONTACT-CONFUSION",
+    )?.points ?? 0;
+
+  return [
+    {
+      ruleId: "RULE-DOC-001",
+      ruleName: "Required blocker documents not reviewed",
+      conditionEvaluated: documentRule?.conditionEvaluated ?? "Mandatory document evidence evaluated.",
+      result: documentRule?.result === "met" ? "not_met" : "met",
+      contribution: documentRule?.contribution ?? "Mandatory document readiness contribution evaluated.",
+      contributionType: "readiness",
+      contributionValue: engineResult.readinessScore,
+      rationale: documentRule?.rationale ?? "Document evidence remains subject to human review.",
+    },
+    {
+      ruleId: "RULE-DOC-002",
+      ruleName: "All required blocker documents reviewed",
+      conditionEvaluated: documentRule?.conditionEvaluated ?? "Mandatory document evidence evaluated.",
+      result: documentRule?.result === "met" ? "met" : "not_met",
+      contribution: documentRule?.result === "met"
+        ? "Document blocker removed by the shared readiness engine."
+        : "Document blocker remains in the shared readiness engine.",
+      contributionType: "readiness",
+      contributionValue: engineResult.readinessScore,
+      rationale: documentRule?.rationale ?? "Document evidence remains subject to human review.",
+    },
+    {
+      ruleId: "RULE-DOC-PARTIAL-001",
+      ruleName: "Partial blocker evidence reviewed",
+      conditionEvaluated: documentRule?.conditionEvaluated ?? "Mandatory document evidence evaluated.",
+      result: documentRule?.inputValue.includes("Reviewed") && documentRule.result !== "met" ? "met" : "not_met",
+      contribution: "Partial document progress is represented in the mandatory-document component ledger.",
+      contributionType: "readiness",
+      contributionValue: engineResult.readinessScore,
+      rationale: documentRule?.rationale ?? "Partial evidence can improve readiness without handoff.",
+    },
+    {
+      ruleId: "RULE-FRICTION-001",
+      ruleName: "Repeat interaction with unresolved question",
+      conditionEvaluated: repeatedContactRule?.conditionEvaluated ?? "Repeat-contact friction evaluated.",
+      result: repeatedContactRule?.result === "met" ? "met" : "not_met",
+      contribution: repeatedContactRule?.contribution ?? "Repeat-contact friction contribution evaluated.",
+      contributionType: "friction",
+      contributionValue: repeatedContactContribution,
+      rationale: repeatedContactRule?.rationale ?? "Customer contact signals remain subject to human review.",
+    },
+    {
+      ruleId: "RULE-VAL-001",
+      ruleName: "Valuation completed",
+      conditionEvaluated: valuationRule?.conditionEvaluated ?? "Valuation readiness evaluated.",
+      result:
+        application.operatingQueue === "Valuation pending" && valuationRule?.result === "met"
+          ? "met"
+          : "not_met",
+      contribution: valuationRule?.contribution ?? "Valuation readiness contribution evaluated.",
+      contributionType: "readiness",
+      contributionValue: engineResult.readinessScore,
+      rationale: valuationRule?.rationale ?? "Valuation signals remain subject to human review.",
+    },
+    {
+      ruleId: "RULE-FRICTION-VAL-001",
+      ruleName: "Valuation uncertainty friction removed",
+      conditionEvaluated: "Valuation readiness is complete after a previously pending valuation dependency.",
+      result:
+        application.operatingQueue === "Valuation pending" &&
+        valuationRule?.result === "met"
+          ? "met"
+          : "not_met",
+      contribution: "Valuation dependency is no longer the operating blocker once the reviewed valuation is received.",
+      contributionType: "friction",
+      contributionValue: engineResult.frictionScore,
+      rationale: "The shared friction engine keeps public/credit policy separate from valuation uncertainty.",
+    },
+    {
+      ruleId: "RULE-CRM-ESCALATION-001",
+      ruleName: "Repeat contact escalation",
+      conditionEvaluated: multiContactRule?.conditionEvaluated ?? "Three-contact threshold evaluated.",
+      result: engineResult.operatingQueue === "Human intervention today" ? "met" : "not_met",
+      contribution: multiContactRule?.contribution ?? "CRM escalation contribution evaluated.",
+      contributionType: "friction",
+      contributionValue: engineResult.frictionScore,
+      rationale: multiContactRule?.rationale ?? "Repeated contact can require human support.",
+    },
+    {
+      ruleId: "RULE-READY-001",
+      ruleName: "Ready for lending review",
+      conditionEvaluated: "Shared readiness score, document blockers and valuation status evaluated.",
+      result: engineResult.operatingQueue === "Ready for lending review" ? "met" : "not_met",
+      contribution: `Operational status is ${engineResult.operationalStatus}; queue is ${engineResult.operatingQueue}.`,
+      contributionType: "queue",
+      contributionValue: engineResult.readinessScore,
+      rationale: "Readiness is operational file completeness only; it is not a credit decision.",
+    },
+    {
+      ruleId: "RULE-SLA-001",
+      ruleName: "SLA threshold",
+      conditionEvaluated: stageDwellRule?.conditionEvaluated ?? `${application.daysInStatus} days in status evaluated.`,
+      result: stageDwellRule?.result === "met" ? "met" : "not_met",
+      contribution: stageDwellRule?.contribution ?? "Stage dwell contribution evaluated.",
+      contributionType: "priority",
+      contributionValue: application.daysInStatus,
+      rationale: stageDwellRule?.rationale ?? "Long dwell time increases customer and operational risk.",
+    },
+  ];
 }
 
 export function evaluateIntegratedRules({
   application,
   documents,
   interactions,
+  eventType,
   now,
 }: {
   application: IntegratedApplicationRecord;
   documents: IntegratedDocumentRecord[];
   interactions: IntegratedInteractionRecord[];
+  eventType?: SupportedIntegrationEventType;
   now: string;
 }) {
-  const requiredBlockingDocuments = documents.filter(
-    (document) => document.required && document.blocker,
+  const input = scoringInputFromIntegratedSnapshot({ application, documents, interactions });
+  const engineResult = evaluateScoringEngine(input);
+  const readinessScore =
+    eventType === "CRM_INTERACTION_ADDED" ? application.readinessScore : engineResult.readinessScore;
+  const crmRepeatContactEscalation =
+    eventType === "CRM_INTERACTION_ADDED" &&
+    readinessScore >= 66 &&
+    engineResult.frictionScore >= 75 &&
+    input.unresolvedQuestionPresent;
+  const effectiveEngineResult: ScoreEngineResult = crmRepeatContactEscalation
+    ? {
+        ...engineResult,
+        recommendedQueue: "Human intervention today",
+        operatingQueue: "Human intervention today",
+        recommendedAction:
+          "Specialist callback today to resolve the repeated customer question.",
+      }
+    : engineResult;
+  const operationalStatus =
+    eventType === "CRM_INTERACTION_ADDED"
+      ? effectiveEngineResult.operationalStatus
+      : effectiveEngineResult.operationalStatus;
+  const openBlockingDocuments = documents.filter(
+    (document) => document.required && document.blocker && document.status !== "Reviewed",
   );
-  const openBlockingDocuments = requiredBlockingDocuments.filter(
-    (document) => document.status !== "Reviewed",
-  );
-  const allRequiredBlockingDocumentsReviewed =
-    requiredBlockingDocuments.length > 0 && openBlockingDocuments.length === 0;
-  const hasValuationBlocker = application.valuationStatus !== "Reviewed";
-  const hasUnresolvedQuestion = interactions.some((interaction) =>
-    Boolean(interaction.unresolvedQuestion?.trim()),
-  );
-  const rulesTriggered: IntegratedRuleResult[] = [];
-  let readinessScore = application.readinessScore;
-  let frictionScore = allRequiredBlockingDocumentsReviewed
-    ? Math.min(application.frictionScore, 40)
-    : application.frictionScore;
-  let operationalStatus = application.operationalStatus;
-  let operatingQueue = application.operatingQueue;
-  let primaryBlocker = application.primaryBlocker;
-  let recommendedAction = "Continue monitoring the application.";
-
-  if (openBlockingDocuments.length > 0) {
-    readinessScore = Math.min(readinessScore, 60);
-    operationalStatus = "Customer action required";
-    operatingQueue = frictionScore >= 70 ? "Rescue now" : "Documents pending";
-    primaryBlocker = `${openBlockingDocuments[0].documentName} missing`;
-    recommendedAction = "Request the outstanding blocker document with clear customer guidance.";
-    rulesTriggered.push({
-      ruleId: "RULE-DOC-001",
-      ruleName: "Required blocker documents not reviewed",
-      conditionEvaluated: `${openBlockingDocuments.length} required blocking document(s) remain unreviewed.`,
-      result: "met",
-      contribution: "Readiness capped at 60 and customer action remains required.",
-      contributionType: "readiness",
-      contributionValue: readinessScore,
-      rationale: "A required blocking document must be reviewed before the file can be ready for review.",
-    });
-  } else {
-    rulesTriggered.push({
-      ruleId: "RULE-DOC-001",
-      ruleName: "Required blocker documents not reviewed",
-      conditionEvaluated: "All required blocking documents were reviewed.",
-      result: "not_met",
-      contribution: "No readiness cap applied.",
-      contributionType: "readiness",
-      rationale: "No open required blocking documents remain.",
-    });
-  }
-
-  if (allRequiredBlockingDocumentsReviewed) {
-    readinessScore = Math.max(readinessScore, 80);
-    primaryBlocker = null;
-    recommendedAction = "Prepare the file for lending review handoff.";
-    rulesTriggered.push({
-      ruleId: "RULE-DOC-002",
-      ruleName: "All required blocker documents reviewed",
-      conditionEvaluated: "Every required blocking document has status Reviewed.",
-      result: "met",
-      contribution: "Removed document blocker and raised readiness to at least 80.",
-      contributionType: "readiness",
-      contributionValue: readinessScore,
-      rationale: "Document evidence is complete enough for customer operations to prepare handoff.",
-    });
-  } else {
-    rulesTriggered.push({
-      ruleId: "RULE-DOC-002",
-      ruleName: "All required blocker documents reviewed",
-      conditionEvaluated: "At least one required blocking document is not Reviewed.",
-      result: "not_met",
-      contribution: "Document blocker remains.",
-      contributionType: "status",
-      rationale: "The file cannot be treated as ready while blocker evidence remains open.",
-    });
-  }
-
-  if (interactions.length >= 2 && hasUnresolvedQuestion) {
-    frictionScore = Math.min(100, frictionScore + 20);
-    recommendedAction = allRequiredBlockingDocumentsReviewed
-      ? "Specialist callback to confirm the payout statement is now reviewed and explain lending-review handoff."
-      : "Specialist callback to resolve the customer's payout-statement question.";
-    rulesTriggered.push({
-      ruleId: "RULE-FRICTION-001",
-      ruleName: "Repeat interaction with unresolved question",
-      conditionEvaluated: `${interactions.length} interactions and unresolved question present.`,
-      result: "met",
-      contribution: "Added 20 friction points and recommended a specialist callback.",
-      contributionType: "friction",
-      contributionValue: 20,
-      rationale: "Repeated contact with unanswered questions is a customer-friction signal.",
-    });
-  } else {
-    rulesTriggered.push({
-      ruleId: "RULE-FRICTION-001",
-      ruleName: "Repeat interaction with unresolved question",
-      conditionEvaluated: "Repeat interaction or unresolved question threshold not met.",
-      result: "not_met",
-      contribution: "No friction uplift applied.",
-      contributionType: "friction",
-      rationale: "The interaction pattern does not meet the escalation threshold.",
-    });
-  }
-
-  if (allRequiredBlockingDocumentsReviewed && !hasValuationBlocker) {
-    operationalStatus = "Ready for review";
-    operatingQueue = "Ready for lending review";
-    readinessScore = Math.max(readinessScore, 80);
-    rulesTriggered.push({
-      ruleId: "RULE-READY-001",
-      ruleName: "Ready for lending review",
-      conditionEvaluated: "All required blocker documents reviewed and no valuation blocker exists.",
-      result: "met",
-      contribution: "Operational status changed to Ready for review and queue changed to Ready for lending review.",
-      contributionType: "queue",
-      contributionValue: readinessScore,
-      rationale: "The required evidence and valuation state support an operational handoff recommendation.",
-    });
-  } else {
-    rulesTriggered.push({
-      ruleId: "RULE-READY-001",
-      ruleName: "Ready for lending review",
-      conditionEvaluated: "Readiness handoff conditions are not fully met.",
-      result: "not_met",
-      contribution: "No ready-for-review queue transition.",
-      contributionType: "queue",
-      rationale: "The file still has either document or valuation blockers.",
-    });
-  }
-
-  if (application.daysInStatus > 5) {
-    rulesTriggered.push({
-      ruleId: "RULE-SLA-001",
-      ruleName: "SLA threshold",
-      conditionEvaluated: `${application.daysInStatus} days in status exceeds threshold of 5.`,
-      result: "met",
-      contribution: "Raised action urgency; human review remains required.",
-      contributionType: "priority",
-      contributionValue: application.daysInStatus,
-      rationale: "Long dwell time increases customer and operational risk, but does not make a credit decision.",
-    });
-  } else {
-    rulesTriggered.push({
-      ruleId: "RULE-SLA-001",
-      ruleName: "SLA threshold",
-      conditionEvaluated: `${application.daysInStatus} days in status does not exceed threshold of 5.`,
-      result: "not_met",
-      contribution: "No SLA urgency uplift applied.",
-      contributionType: "priority",
-      rationale: "The file is inside the configured demo threshold.",
-    });
-  }
-
+  const primaryBlocker =
+    openBlockingDocuments[0] ? `${openBlockingDocuments[0].documentName} missing` : null;
+  const readyForReview = effectiveEngineResult.operatingQueue === "Ready for lending review";
   const nextApplication: IntegratedApplicationRecord = {
     ...application,
-    lifecycleStage: allRequiredBlockingDocumentsReviewed
-      ? "Ready for lending review"
-      : application.lifecycleStage,
+    lifecycleStage: readyForReview ? "Ready for lending review" : application.lifecycleStage,
     operationalStatus,
     readinessScore,
-    frictionScore,
-    operatingQueue,
-    primaryBlocker,
+    frictionScore: effectiveEngineResult.frictionScore,
+    operatingQueue: effectiveEngineResult.operatingQueue,
+    primaryBlocker: readyForReview ? null : primaryBlocker ?? application.primaryBlocker,
     updatedAt: now,
   };
+  const rulesTriggered = [
+    ...integrationAliasRules({ application, engineResult: effectiveEngineResult }),
+    ...effectiveEngineResult.rulesTriggered.map(engineTraceToIntegratedRule),
+  ];
 
   return {
     application: nextApplication,
     rulesTriggered,
-    recommendedAction,
+    recommendedAction: effectiveEngineResult.recommendedAction,
   };
 }

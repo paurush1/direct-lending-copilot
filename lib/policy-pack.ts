@@ -10,6 +10,7 @@ import { formatCurrency, formatPercent } from "@/lib/utils";
 const publicEligibilitySource = {
   sourceName: "Public eligibility guidance",
   sourceUrl: "https://www.unloan.com.au/eligibility",
+  sourceLastReviewedDate: "2026-07-28",
   sourceType: "Public eligibility" as const,
 };
 
@@ -17,12 +18,14 @@ const publicIncomeSource = {
   sourceName: "Public income-document guidance",
   sourceUrl:
     "https://www.unloan.com.au/learn/what-documents-can-i-use-to-verify-my-income",
+  sourceLastReviewedDate: "2026-06-22",
   sourceType: "Public document guidance" as const,
 };
 
 const apraSource = {
   sourceName: "APRA residential mortgage guidance APG 223",
   sourceUrl: "https://www.apra.gov.au/practice-guides/apg-223",
+  sourceLastReviewedDate: "2025-06-19",
   sourceType: "Regulatory guidance" as const,
 };
 
@@ -30,6 +33,7 @@ const asicSource = {
   sourceName: "ASIC responsible lending guidance",
   sourceUrl:
     "https://asic.gov.au/regulatory-resources/credit/responsible-lending/",
+  sourceLastReviewedDate: "2026-07-28",
   sourceType: "Regulatory guidance" as const,
 };
 
@@ -64,14 +68,14 @@ function missingAny(application: BaseApplication, names: string[]) {
 export const policyPack = {
   id: "public-eligibility-regulatory-guardrails-demo-pack",
   version: "2026.07.28",
-  label: "Public eligibility and regulatory guardrails demo pack",
+  label: "Public eligibility and evidence guidance",
   disclaimer:
-    "Synthetic demonstration pack only. It is not a lender credit policy and does not approve, decline, or determine suitability.",
+    "This is not the lender’s complete internal credit policy and does not produce a credit decision.",
   rules: [
     rule(
       {
         ruleId: "PUB-ELIG-001",
-        name: "Adult applicant requirement",
+        name: "Applicant age at least 18",
         category: "Applicant eligibility",
         ...publicEligibilitySource,
         effectiveDate: "2026-07-28",
@@ -91,7 +95,7 @@ export const policyPack = {
     rule(
       {
         ruleId: "PUB-ELIG-002",
-        name: "Australian residence and contact requirement",
+        name: "Australian residence and mobile requirement",
         category: "Applicant eligibility",
         ...publicEligibilitySource,
         effectiveDate: "2026-07-28",
@@ -111,7 +115,7 @@ export const policyPack = {
     rule(
       {
         ruleId: "PUB-ELIG-003",
-        name: "Maximum two applicants",
+        name: "Maximum two borrowers",
         category: "Applicant eligibility",
         ...publicEligibilitySource,
         effectiveDate: "2026-07-28",
@@ -131,7 +135,7 @@ export const policyPack = {
     rule(
       {
         ruleId: "PUB-ELIG-004",
-        name: "General LVR threshold",
+        name: "Estimated LVR no greater than 80%",
         category: "Security and loan parameters",
         ...publicEligibilitySource,
         effectiveDate: "2026-07-28",
@@ -160,7 +164,7 @@ export const policyPack = {
     rule(
       {
         ruleId: "PUB-ELIG-005",
-        name: "Loan amount range",
+        name: "Requested lending between $10,000 and $10 million",
         category: "Security and loan parameters",
         ...publicEligibilitySource,
         effectiveDate: "2026-07-28",
@@ -184,44 +188,74 @@ export const policyPack = {
     rule(
       {
         ruleId: "PUB-ELIG-006",
-        name: "Supported property purpose/type",
+        name: "Eligible residential or land purpose",
         category: "Property eligibility",
         ...publicEligibilitySource,
         effectiveDate: "2026-07-28",
         lastReviewedDate: today,
         severity: "review",
-        requiredInputs: ["occupancy type", "loan purpose"],
-        customerGuidance: "Confirm the security purpose and property type are supported.",
+        requiredInputs: ["residential-or-land property flag", "occupancy type", "loan purpose"],
+        customerGuidance: "Confirm the property is residential or land and is for owner-occupied or investment use.",
         humanReviewRequired: true,
       },
       (application) =>
-        ["Owner occupied", "Investment"].includes(application.loanRequest.occupancyType)
-          ? evaluation("meets", "Occupancy purpose is supported in the demo guardrail.", [
-              `Occupancy: ${application.loanRequest.occupancyType}`,
-              `Loan purpose: ${application.loanRequest.loanPurpose}`,
-            ])
-          : evaluation("review", "Occupancy purpose needs review.", [
-              `Occupancy: ${application.loanRequest.occupancyType}`,
-            ]),
+        evaluation(
+          "not-evaluated",
+          "The workspace captures loan purpose and occupancy, but not the full property category needed to confirm residential or land eligibility.",
+          [
+            `Occupancy: ${application.loanRequest.occupancyType}`,
+            `Loan purpose: ${application.loanRequest.loanPurpose}`,
+            "Residential-or-land property flag not present in the demo record.",
+          ],
+        ),
     ),
     rule(
       {
         ruleId: "PUB-ELIG-007",
-        name: "Title ownership format",
+        name: "Construction loan excluded",
         category: "Property eligibility",
         ...publicEligibilitySource,
         effectiveDate: "2026-07-28",
         lastReviewedDate: today,
         severity: "review",
-        requiredInputs: ["title owners", "borrowers"],
-        customerGuidance: "Confirm title ownership aligns to borrowers before handoff.",
+        requiredInputs: ["loan purpose", "construction loan flag"],
+        customerGuidance: "Confirm the file is not for construction or off-the-plan lending.",
+        humanReviewRequired: true,
+      },
+      (application) => {
+        const constructionSignal = application.loanRequest.loanPurpose.toLowerCase().includes("construction");
+
+        if (constructionSignal) {
+          return evaluation("does-not-meet", "The loan purpose indicates construction lending, which is excluded by the public guide.", [
+            `Loan purpose: ${application.loanRequest.loanPurpose}`,
+          ]);
+        }
+
+        return evaluation(
+          "not-evaluated",
+          "Loan purpose does not indicate construction, but the demo record does not include a dedicated construction/off-the-plan flag.",
+          [`Loan purpose: ${application.loanRequest.loanPurpose}`, "Construction/off-the-plan flag not present."],
+        );
+      },
+    ),
+    rule(
+      {
+        ruleId: "PUB-ELIG-008",
+        name: "Supported property/title assessment",
+        category: "Property eligibility",
+        ...publicEligibilitySource,
+        effectiveDate: "2026-07-28",
+        lastReviewedDate: today,
+        severity: "review",
+        requiredInputs: ["property type", "title ownership", "borrowers"],
+        customerGuidance: "Confirm property and title details are supported before lending review.",
         humanReviewRequired: true,
       },
       () =>
         evaluation(
           "not-evaluated",
-          "The synthetic dataset does not include title-owner records.",
-          ["Title ownership details not present in the demo record."],
+          "The synthetic dataset does not include property-title assessment records.",
+          ["Property type and title ownership details not present in the demo record."],
         ),
     ),
     rule(
@@ -362,7 +396,7 @@ export const policyPack = {
         evaluation(
           "not-evaluated",
           "The copilot does not calculate serviceability or replace the lender decisioning engine.",
-          ["Income, expenses, debts and assessment-rate outputs are not present in this workspace."],
+          ["APRA buffer/serviceability inputs are not present: income, expenses, debts and assessment rate outputs."],
         ),
     ),
     rule(
@@ -379,15 +413,14 @@ export const policyPack = {
         humanReviewRequired: true,
       },
       (application) =>
-        application.missingDocuments.length > 0
-          ? evaluation("review", "Open evidence gaps indicate verification is incomplete.", [
-              `Missing documents: ${application.missingDocuments.join(", ")}`,
-            ])
-          : evaluation(
-              "meets",
-              "No current document blockers are open, but human verification remains required.",
-              ["Document blockers not present in the operational workspace."],
-            ),
+        evaluation(
+          "not-evaluated",
+          "The workspace can surface evidence gaps, but it does not contain complete responsible-lending inquiry, objectives and verification records.",
+          [
+            `Open document gaps: ${application.missingDocuments.join(", ") || "None"}`,
+            "Requirements/objectives and full financial-situation verification records not present.",
+          ],
+        ),
     ),
   ] satisfies Rule[],
 };

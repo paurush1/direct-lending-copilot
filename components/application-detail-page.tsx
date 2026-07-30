@@ -11,14 +11,16 @@ import { SectionCard } from "@/components/section-card";
 import { StatusPill } from "@/components/status-pill";
 import type { CopilotConfig } from "@/lib/ai/types";
 import { useApplicationStore } from "@/lib/application-store";
-import { getApplicationById, getInsightSnapshot } from "@/lib/analytics";
+import { getInsightSnapshot } from "@/lib/analytics";
 import { getDecisionTraceSummary } from "@/lib/decision-trace";
 import { policyPack } from "@/lib/policy-pack";
+import { getPrimaryRuleChange } from "@/lib/rules/rule-simulation-ui";
 import { ui } from "@/lib/ui";
 import { formatCurrency, formatDate, formatPercent } from "@/lib/utils";
 
 const sectionLinks = [
   ["overview", "Overview"],
+  ["source", "Source"],
   ["timeline", "Journey Timeline"],
   ["readiness", "File Readiness"],
   ["documents", "Documents & Evidence"],
@@ -32,6 +34,22 @@ const sectionLinks = [
   ["chat", "File Chat"],
 ] as const;
 
+function policyResultLabel(result: string) {
+  if (result === "meets") {
+    return "Meets";
+  }
+
+  if (result === "does-not-meet") {
+    return "Does not meet";
+  }
+
+  if (result === "not-evaluated") {
+    return "Not evaluated";
+  }
+
+  return "Review";
+}
+
 export function ApplicationDetailPage({
   applicationId,
   copilotConfig,
@@ -39,26 +57,33 @@ export function ApplicationDetailPage({
   applicationId: string;
   copilotConfig: CopilotConfig;
 }) {
-  const { applications, hydrated, updateActionStatus } = useApplicationStore();
+  const {
+    displayedApplications,
+    hydrated,
+    updateActionStatus,
+    getDisplayedApplication,
+  } = useApplicationStore();
 
   if (!hydrated) {
     return <LoadingPanel label="Loading application workspace..." />;
   }
 
-  const application = getApplicationById(applications, applicationId);
+  const application = getDisplayedApplication(applicationId);
 
   if (!application) {
     return (
       <EmptyState
         title="Application not found"
-        description="This application may not exist in the current local state. Try returning to the workbench or re-importing data."
+        description="This application may not exist in the current Supabase workspace. Try returning to the workbench or re-importing data."
         ctaHref="/applications"
         ctaLabel="Back to Applications Workbench"
       />
     );
   }
 
-  const insights = getInsightSnapshot(applications);
+  const simulation = application.simulation?.isAffected ? application.simulation.result : null;
+  const primarySimulationRule = simulation ? getPrimaryRuleChange(simulation) : null;
+  const insights = getInsightSnapshot(displayedApplications);
   const relatedRecommendations = insights.recommendations.filter((recommendation) =>
     recommendation.affectedApplications.includes(application.customerProfile.customerName),
   );
@@ -114,6 +139,97 @@ export function ApplicationDetailPage({
         </div>
       </section>
 
+      {simulation ? (
+        <SectionCard
+          eyebrow="Simulation overlay"
+          title="Active-rule baseline vs simulated draft outcome"
+          description="Preview only — this does not constitute a credit decision and has not changed the application record."
+        >
+          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+            <OverviewStat
+              label="Readiness"
+              value={`${simulation.currentReadiness}% active → ${simulation.simulatedReadiness}% simulated`}
+            />
+            <OverviewStat
+              label="Friction"
+              value={`${simulation.currentFriction} active → ${simulation.simulatedFriction} simulated`}
+            />
+            <OverviewStat
+              label="Queue"
+              value={`${simulation.currentQueue} → ${simulation.simulatedQueue}`}
+            />
+            <OverviewStat
+              label="Recommendation"
+              value={simulation.simulatedRecommendedAction}
+            />
+          </div>
+          <div className="mt-4 rounded-[1.5rem] border border-slate-200 bg-white p-5">
+            <p className="text-sm font-semibold text-slate-950">Active recommendation</p>
+            <p className="mt-2 text-sm leading-6 text-slate-700">
+              {simulation.currentRecommendedAction}
+            </p>
+          </div>
+        </SectionCard>
+      ) : null}
+
+      {simulation && primarySimulationRule ? (
+        <SectionCard
+          eyebrow="Simulation explanation"
+          title="Why this application changed"
+          description="Only changed simulated contributions are shown. Baseline decision traces remain unchanged below."
+        >
+          <div className="grid gap-4 xl:grid-cols-[1.1fr_0.9fr]">
+            <div className="rounded-[1.5rem] border border-slate-200 bg-slate-50 p-5">
+              <p className="text-sm font-semibold text-slate-950">
+                {primarySimulationRule.ruleName}
+              </p>
+              <dl className="mt-4 grid gap-3 text-sm text-slate-700 md:grid-cols-2">
+                <ComparisonStat
+                  label="Active value"
+                  value={formatContribution(primarySimulationRule.baselinePoints)}
+                />
+                <ComparisonStat
+                  label="Draft value"
+                  value={formatContribution(primarySimulationRule.simulatedPoints)}
+                />
+                <ComparisonStat
+                  label="Score contribution"
+                  value={formatContribution(primarySimulationRule.scoreDelta)}
+                />
+                <ComparisonStat
+                  label="Queue impact"
+                  value={`${simulation.currentQueue} → ${simulation.simulatedQueue}`}
+                />
+              </dl>
+              <p className="mt-4 text-sm leading-6 text-slate-700">
+                {primarySimulationRule.rationale}
+              </p>
+            </div>
+            <div className="rounded-[1.5rem] border border-slate-200 bg-white p-5">
+              <p className="text-sm font-semibold text-slate-950">Threshold crossed</p>
+              <div className="mt-4 grid gap-3 text-sm text-slate-700">
+                <p>
+                  <span className="font-semibold text-slate-900">Readiness:</span>{" "}
+                  {simulation.currentReadinessLabel} → {simulation.simulatedReadinessLabel}
+                </p>
+                <p>
+                  <span className="font-semibold text-slate-900">Friction:</span>{" "}
+                  {simulation.currentFrictionLabel} → {simulation.simulatedFrictionLabel}
+                </p>
+                <p>
+                  <span className="font-semibold text-slate-900">Priority:</span>{" "}
+                  {simulation.currentPriorityBand} → {simulation.simulatedPriorityBand}
+                </p>
+                <p>
+                  <span className="font-semibold text-slate-900">Recommended action:</span>{" "}
+                  {simulation.simulatedRecommendedAction}
+                </p>
+              </div>
+            </div>
+          </div>
+        </SectionCard>
+      ) : null}
+
       <SectionCard eyebrow="Overview" title="Application overview" description="Current stage, blocker, missing evidence, support concern, and owner context.">
         <div id="overview" className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
           <OverviewStat label="Loan purpose" value={application.loanRequest.loanPurpose} />
@@ -125,6 +241,24 @@ export function ApplicationDetailPage({
           <OverviewStat label="Owner/team" value={application.ownerTeam} />
           <OverviewStat label="Recommended intervention" value={application.nextBestActions[0]?.title ?? "Manual review"} />
           <OverviewStat label="Support concern" value={application.customerConcern} />
+        </div>
+      </SectionCard>
+
+      <SectionCard
+        eyebrow="Source"
+        title="Source record"
+        description="Concise ingestion context for this application. Raw payloads and advanced lineage stay outside the primary summary."
+      >
+        <div id="source" className="grid gap-4 md:grid-cols-2 xl:grid-cols-5">
+          <OverviewStat label="Source system" value={application.sourceTag ?? "Supabase foundation"} />
+          <OverviewStat label="Source application ID" value={application.id} />
+          <OverviewStat label="Ingestion run" value={application.integratedMetadata?.sourceEvents[0]?.id ?? "Foundation import"} />
+          <OverviewStat label="Last synchronized" value={application.integratedMetadata?.lastSyncedAt ? formatDate(application.integratedMetadata.lastSyncedAt) : formatDate(application.lastCustomerActivityDate)} />
+          <OverviewStat label="Created or updated" value={application.sourceTag === "Synthetic LOS" ? "Generated or updated through Data Hub" : "Loaded from normalized source"} />
+        </div>
+        <div className="mt-5 flex flex-wrap gap-3">
+          <Link href="/data" className={ui.buttonSecondary}>Back to Data Hub</Link>
+          <a href="#trace" className={ui.buttonSecondary}>View lineage</a>
         </div>
       </SectionCard>
 
@@ -392,7 +526,7 @@ export function ApplicationDetailPage({
         </SectionCard>
       ) : null}
 
-      <SectionCard eyebrow="Policy guardrails" title="Public policy fit" description={`${policyPack.label}. ${policyPack.disclaimer}`}>
+      <SectionCard eyebrow="Policy guardrails" title={policyPack.label} description={policyPack.disclaimer}>
         <div id="policy" className="space-y-6">
           <div className="grid gap-4 md:grid-cols-3">
             <OverviewStat label="Meets" value={`${policyCounts.meets}`} />
@@ -404,7 +538,7 @@ export function ApplicationDetailPage({
               <table className="min-w-full text-left text-sm">
                 <thead className={ui.tableHead}>
                   <tr>
-                    {["Rule", "Result", "Evidence used", "Source", "Explanation"].map((heading) => (
+                    {["Rule", "Result", "Inputs & evidence", "Source", "Control boundary"].map((heading) => (
                       <th key={heading} className="px-4 py-3 font-semibold">{heading}</th>
                     ))}
                   </tr>
@@ -415,21 +549,31 @@ export function ApplicationDetailPage({
                       <td className="px-4 py-4">
                         <p className="font-semibold text-slate-950">{rule.name}</p>
                         <p className="mt-1 text-slate-700">{rule.ruleId} · {rule.category}</p>
+                        <p className="mt-1 text-slate-700">Severity: {rule.severity}</p>
                       </td>
                       <td className="px-4 py-4">
                         <StatusPill
-                          label={rule.result}
+                          label={policyResultLabel(rule.result)}
                           tone={rule.result === "meets" ? "green" : rule.result === "review" ? "amber" : rule.result === "does-not-meet" ? "red" : "white"}
                         />
                       </td>
-                      <td className="px-4 py-4 text-slate-700">{rule.evidenceUsed.join("; ")}</td>
+                      <td className="px-4 py-4 text-slate-700">
+                        <p><span className="font-semibold text-slate-900">Required:</span> {rule.requiredInputs.join(", ")}</p>
+                        <p className="mt-2"><span className="font-semibold text-slate-900">Used:</span> {rule.evidenceUsed.join("; ")}</p>
+                      </td>
                       <td className="px-4 py-4">
                         <a href={rule.sourceUrl} target="_blank" rel="noreferrer" className="font-semibold text-teal-800 underline-offset-4 hover:text-teal-900 hover:underline">
                           {rule.sourceName}
                         </a>
                         <p className="mt-1 text-slate-700">{rule.sourceType}</p>
+                        <p className="mt-1 text-slate-700">Source reviewed: {formatDate(rule.sourceLastReviewedDate)}</p>
                       </td>
-                      <td className="px-4 py-4 text-slate-700">{rule.rationale}</td>
+                      <td className="px-4 py-4 text-slate-700">
+                        <p>{rule.rationale}</p>
+                        <p className="mt-2 font-semibold text-slate-900">
+                          Human review: {rule.humanReviewRequired ? "Required" : "Not required"}
+                        </p>
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -489,7 +633,7 @@ export function ApplicationDetailPage({
         <div id="chat">
           <FileChatPanel
             application={application}
-            portfolio={applications}
+            portfolio={displayedApplications}
             copilotConfig={copilotConfig}
           />
         </div>
@@ -511,6 +655,19 @@ function OverviewStat({ label, value }: { label: string; value: string }) {
       <p className="mt-2 text-base font-semibold text-slate-950">{value}</p>
     </div>
   );
+}
+
+function ComparisonStat({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded-2xl bg-white px-4 py-3">
+      <dt className="font-semibold text-slate-900">{label}</dt>
+      <dd className="mt-1 text-slate-700">{value}</dd>
+    </div>
+  );
+}
+
+function formatContribution(value: number) {
+  return `${value > 0 ? "+" : ""}${value}`;
 }
 
 function IntegrationTable({

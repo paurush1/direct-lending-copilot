@@ -136,11 +136,17 @@ export type ActionStatus =
   | "Accepted"
   | "Completed"
   | "Dismissed";
-export type DataSource = "Synthetic demo data" | "Uploaded CSV" | "Uploaded JSON" | "Manual entry";
+export type DataSource =
+  | "Synthetic demo data"
+  | "Synthetic LOS"
+  | "Uploaded CSV"
+  | "Uploaded JSON"
+  | "Manual entry";
 export type SourceSystem =
   | "Mock LOS"
   | "Mock CRM"
   | "Mock document portal"
+  | "Mock valuation provider"
   | "Mock support desk"
   | "Synthetic seed generator"
   | "Manual import";
@@ -436,6 +442,7 @@ export interface PolicyRuleDefinition {
   sourceName: string;
   sourceUrl: string;
   sourceType: "Public eligibility" | "Public document guidance" | "Regulatory guidance";
+  sourceLastReviewedDate: string;
   effectiveDate: string;
   lastReviewedDate: string;
   severity: PolicyRuleSeverity;

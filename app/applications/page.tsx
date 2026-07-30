@@ -17,6 +17,8 @@ export default async function ApplicationsPage({
         stage: first(resolved.stage),
         purpose: first(resolved.purpose),
         owner: first(resolved.owner),
+        source: first(resolved.source),
+        updated: first(resolved.updated),
         blocker: first(resolved.blocker),
         driver: first(resolved.driver),
         segment: first(resolved.segment),

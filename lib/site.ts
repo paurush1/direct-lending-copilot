@@ -12,13 +12,9 @@ export const safetyNotes = [
 ] as const;
 
 export const navigation = [
-  { href: "/", label: "Overview" },
-  { href: "/copilot", label: "Ask Copilot" },
-  { href: "/applications", label: "Applications Workbench" },
-  { href: "/queue", label: "Intervention Queue" },
-  { href: "/upload", label: "Upload Centre" },
-  { href: "/insights", label: "CX Insights" },
-  { href: "/metrics", label: "Metrics Dashboard" },
-  { href: "/systems", label: "Connected Systems" },
-  { href: "/settings", label: "Settings" },
+  { href: "/", label: "Home" },
+  { href: "/applications", label: "Applications" },
+  { href: "/data", label: "Data Hub" },
+  { href: "/rules", label: "Rules" },
+  { href: "/admin", label: "Admin" },
 ] as const;

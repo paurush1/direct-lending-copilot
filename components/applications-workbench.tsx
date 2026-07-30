@@ -5,21 +5,18 @@ import { useMemo, useState } from "react";
 import type { ReactNode } from "react";
 
 import { EmptyState } from "@/components/empty-state";
-import { LifecycleFunnel } from "@/components/lifecycle-funnel";
 import { LoadingPanel } from "@/components/loading-panel";
-import { MetricCard } from "@/components/metric-card";
-import { OperatingQueueSelector } from "@/components/operating-queue-selector";
 import { SectionCard } from "@/components/section-card";
 import { StatusPill } from "@/components/status-pill";
 import { useApplicationStore } from "@/lib/application-store";
-import { getOverviewMetrics } from "@/lib/analytics";
 import {
   filterApplicationsForQueue,
   getOperatingQueueSummaries,
 } from "@/lib/operating-queues";
-import { lifecycleStages, type ApplicationWorkspace } from "@/lib/types";
+import type { DisplayedApplication } from "@/lib/rules/simulation-display";
+import { lifecycleStages, today } from "@/lib/types";
 import { ui } from "@/lib/ui";
-import { formatCurrency, formatDate, formatPercent, unique } from "@/lib/utils";
+import { formatDate, unique } from "@/lib/utils";
 
 type SortKey =
   | "customer"
@@ -36,6 +33,8 @@ interface WorkbenchQuery {
   stage?: string;
   purpose?: string;
   owner?: string;
+  source?: string;
+  updated?: string;
   blocker?: string;
   driver?: string;
   segment?: string;
@@ -47,22 +46,48 @@ export function ApplicationsWorkbench({
 }: {
   initialQuery?: WorkbenchQuery;
 }) {
-  const { applications, hydrated } = useApplicationStore();
+  const {
+    displayedApplications,
+    hydrated,
+    activeRuleSimulation,
+  } = useApplicationStore();
   const initialView = initialQuery.view ?? "All active applications";
-  const [selectedView, setSelectedView] = useState(initialView);
+  const [selectedView] = useState(initialView);
   const [search, setSearch] = useState(initialQuery.search ?? "");
   const [stage, setStage] = useState(initialQuery.stage ?? "All stages");
-  const [purpose, setPurpose] = useState(initialQuery.purpose ?? "All purposes");
+  const [purpose] = useState(initialQuery.purpose ?? "All purposes");
   const [owner, setOwner] = useState(initialQuery.owner ?? "All teams");
+  const [source, setSource] = useState(initialQuery.source ?? "All sources");
+  const [updatedFilter, setUpdatedFilter] = useState(initialQuery.updated ?? "latest");
+  const [viewAll, setViewAll] = useState(initialQuery.updated === "all");
   const [sortKey, setSortKey] = useState<SortKey>("friction");
   const [sortDirection, setSortDirection] = useState<"asc" | "desc">("desc");
+  const [simulationAffectedOnly, setSimulationAffectedOnly] = useState(false);
   const blockerQuery = initialQuery.blocker;
   const driverQuery = initialQuery.driver;
   const segmentQuery = initialQuery.segment;
   const themeQuery = initialQuery.theme;
 
   const filteredApplications = useMemo(() => {
-    let next = filterApplicationsForQueue(applications, selectedView);
+    let next = filterApplicationsForQueue(displayedApplications, selectedView);
+    const latestDate = displayedApplications
+      .map((application) => application.lastCustomerActivityDate)
+      .sort()
+      .at(-1);
+
+    if (activeRuleSimulation && simulationAffectedOnly) {
+      next = next.filter((application) => application.simulation?.isAffected);
+    }
+
+    if (!viewAll) {
+      if (updatedFilter === "latest" && latestDate) {
+        next = next.filter((application) => application.lastCustomerActivityDate === latestDate);
+      }
+
+      if (updatedFilter === "24h") {
+        next = next.filter((application) => application.lastCustomerActivityDate >= today);
+      }
+    }
 
     if (stage !== "All stages") {
       next = next.filter((application) => application.lifecycleStage === stage);
@@ -74,6 +99,10 @@ export function ApplicationsWorkbench({
 
     if (owner !== "All teams") {
       next = next.filter((application) => application.ownerTeam === owner);
+    }
+
+    if (source !== "All sources") {
+      next = next.filter((application) => (application.sourceTag ?? "Synthetic demo data") === source);
     }
 
     if (blockerQuery) {
@@ -120,7 +149,8 @@ export function ApplicationsWorkbench({
     next.sort((left, right) => compareApplications(left, right, sortKey, sortDirection));
     return next;
   }, [
-    applications,
+    displayedApplications,
+    activeRuleSimulation,
     blockerQuery,
     driverQuery,
     owner,
@@ -128,62 +158,70 @@ export function ApplicationsWorkbench({
     search,
     segmentQuery,
     selectedView,
+    simulationAffectedOnly,
     sortDirection,
     sortKey,
+    source,
     stage,
     themeQuery,
+    updatedFilter,
+    viewAll,
   ]);
 
   if (!hydrated) {
     return <LoadingPanel label="Loading applications workbench..." />;
   }
 
-  const metrics = getOverviewMetrics(applications);
-  const queueSummaries = getOperatingQueueSummaries(applications);
+  const queueSummaries = getOperatingQueueSummaries(displayedApplications);
   const stageOptions = ["All stages", ...lifecycleStages];
-  const purposeOptions = ["All purposes", ...unique(applications.map((item) => item.loanRequest.loanPurpose))];
-  const ownerOptions = ["All teams", ...unique(applications.map((item) => item.ownerTeam))];
+  const ownerOptions = ["All teams", ...unique(displayedApplications.map((item) => item.ownerTeam))];
+  const sourceOptions = ["All sources", ...unique(displayedApplications.map((item) => item.sourceTag ?? "Synthetic demo data"))];
 
   return (
     <div className="space-y-6">
       <SectionCard
         eyebrow="Applications Workbench"
-        title="Operating view for direct digital home-lending files"
-        description="Search, filter, sort, and triage applications so customer and lending operations teams can act on the right files quickly."
+        title="Latest source updates"
+        description="By default this view focuses on applications updated in the latest ingestion-style refresh. Use View all applications for the full portfolio."
       >
-        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {metrics.map((metric) => (
-            <MetricCard
-              key={metric.key}
-              title={metric.title}
-              value={metric.value}
-              detail={metric.description}
-              formula={metric.formula}
-              formulaDetails={metric.formulaDetails}
-              href={metric.href}
-            />
-          ))}
+        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+          <CompactStat label="Visible applications" value={String(filteredApplications.length)} />
+          <CompactStat label="Total workspace" value={String(displayedApplications.length)} />
+          <CompactStat label="Operating queues" value={String(queueSummaries.length)} />
+          <CompactStat label="Source filter" value={source} />
         </div>
-      </SectionCard>
-
-      <SectionCard
-        eyebrow="Lifecycle funnel"
-        title="Application journey health"
-        description="Click a lifecycle stage to focus the workbench without mixing stage, status and blocker."
-      >
-        <LifecycleFunnel applications={applications} selectedStage={stage} />
-      </SectionCard>
-
-      <SectionCard
-        eyebrow="Saved views"
-        title="Main operating queues"
-        description="Switch quickly between the most common customer-operations slices."
-      >
-        <OperatingQueueSelector
-          queues={queueSummaries}
-          selectedKey={selectedView}
-          onSelect={setSelectedView}
-        />
+        <div className="mt-5 flex flex-wrap gap-3">
+          <button
+            type="button"
+            onClick={() => {
+              setViewAll(false);
+              setUpdatedFilter("latest");
+            }}
+            className={!viewAll && updatedFilter === "latest" ? ui.tabActive : ui.tabInactive}
+          >
+            Latest ingestion updates
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setViewAll(false);
+              setUpdatedFilter("24h");
+            }}
+            className={!viewAll && updatedFilter === "24h" ? ui.tabActive : ui.tabInactive}
+          >
+            Updated last 24 hours
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setViewAll(true);
+              setUpdatedFilter("all");
+            }}
+            className={viewAll ? ui.tabActive : ui.tabInactive}
+          >
+            View all applications
+          </button>
+        </div>
       </SectionCard>
 
       <SectionCard
@@ -191,6 +229,14 @@ export function ApplicationsWorkbench({
         title="Applications"
         description="Sort by readiness, friction, SLA, or customer activity to focus the team where intervention matters most."
       >
+        {activeRuleSimulation ? (
+          <div className="mb-4 rounded-[1.5rem] border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
+            <p className="font-bold">Simulation overlay active</p>
+            <p className="mt-1">
+              Workbench scores, queues, saved-view counts and filters are showing draft rule-set outcomes while baseline values remain visible on affected rows.
+            </p>
+          </div>
+        ) : null}
         <div className="grid gap-3 xl:grid-cols-5">
           <InputField label="Search">
             <input
@@ -201,7 +247,7 @@ export function ApplicationsWorkbench({
             />
           </InputField>
           <SelectField label="Lifecycle stage" value={stage} onChange={setStage} options={stageOptions} />
-          <SelectField label="Loan purpose" value={purpose} onChange={setPurpose} options={purposeOptions} />
+          <SelectField label="Source" value={source} onChange={setSource} options={sourceOptions} />
           <SelectField label="Owner/team" value={owner} onChange={setOwner} options={ownerOptions} />
           <InputField label="Sort">
             <div className="flex gap-2">
@@ -230,14 +276,25 @@ export function ApplicationsWorkbench({
             </div>
           </InputField>
         </div>
+        {activeRuleSimulation ? (
+          <div className="mt-4 flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => setSimulationAffectedOnly((current) => !current)}
+              className={simulationAffectedOnly ? ui.navActive : ui.navInactive}
+            >
+              Simulation-affected applications
+            </button>
+          </div>
+        ) : null}
 
         {filteredApplications.length === 0 ? (
           <div className="mt-6">
             <EmptyState
               title="No applications match this view"
-              description="Try broadening the filters, selecting another saved view, or importing more synthetic files through Upload Centre."
-              ctaHref="/upload"
-              ctaLabel="Open Upload Centre"
+              description="Try broadening filters, viewing all applications, or generating a new Synthetic LOS portfolio through Data Hub."
+              ctaHref="/data"
+              ctaLabel="Open Data Hub"
             />
           </div>
         ) : (
@@ -249,15 +306,12 @@ export function ApplicationsWorkbench({
                     <tr>
                       {[
                         "Customer",
-                        "Lifecycle",
-                        "Status",
+                        "Stage",
                         "Readiness",
-                        "Friction risk",
-                        "SLA",
-                        "Next-best action",
-                        "Owner",
-                        "Missing docs",
-                        "Last activity",
+                        "Friction",
+                        "Primary issue",
+                        "Next action",
+                        "Updated",
                         "Open",
                       ].map((column) => (
                         <th key={column} className="px-4 py-3 font-semibold">
@@ -286,9 +340,18 @@ export function ApplicationsWorkbench({
   );
 }
 
+function CompactStat({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded-[1.35rem] border border-slate-300 bg-slate-50 p-4">
+      <p className="text-sm font-medium text-slate-700">{label}</p>
+      <p className="mt-2 text-xl font-semibold text-slate-950">{value}</p>
+    </div>
+  );
+}
+
 function compareApplications(
-  left: ApplicationWorkspace,
-  right: ApplicationWorkspace,
+  left: DisplayedApplication,
+  right: DisplayedApplication,
   key: SortKey,
   direction: "asc" | "desc",
 ) {
@@ -359,127 +422,67 @@ function toneForReadiness(label: string) {
   return "red" as const;
 }
 
-function toneForSla(label: string) {
-  if (label === "Breached") {
-    return "red" as const;
-  }
-  if (label === "Watch") {
-    return "amber" as const;
-  }
-  return "green" as const;
-}
-
-function WorkbenchRow({ application }: { application: ApplicationWorkspace }) {
-  const missingDocumentsSummary = summarizeMissingDocuments(application.missingDocuments);
+function WorkbenchRow({ application }: { application: DisplayedApplication }) {
   const nextBestAction = application.nextBestActions[0]?.title ?? "Manual review required";
+  const simulation = application.simulation?.isAffected ? application.simulation.result : null;
 
   return (
     <tr className={`${ui.tableRow} align-top text-slate-900`}>
       <td className="px-4 py-3.5">
-        <div className="min-h-[4.5rem]">
-          <p className="font-semibold">{application.customerProfile.customerName}</p>
-          <p className="mt-1 text-slate-600">{application.loanRequest.loanPurpose}</p>
-          <p className="mt-1 text-slate-600">
-          {formatCurrency(application.loanRequest.requestedAmount)} at{" "}
-          {formatPercent(application.loanRequest.estimatedLvr)}
-          </p>
-        </div>
+        <p className="font-semibold">{application.customerProfile.customerName}</p>
+        <p className="mt-1 font-mono text-xs text-slate-500">{application.id}</p>
+        <p className="mt-1 text-xs text-slate-600">{application.sourceTag ?? "Synthetic demo data"}</p>
       </td>
       <td className="px-4 py-3.5">
-        <div className="flex min-h-[4.5rem] items-center">
-          <div>
-            <StatusPill label={application.lifecycleStage} tone="white" />
-            <p className="mt-2 text-xs text-slate-600">Source: {application.stage}</p>
-          </div>
-        </div>
+        <StatusPill label={application.lifecycleStage} tone="white" />
+        <p className="mt-2 text-xs text-slate-600">{application.stage}</p>
       </td>
       <td className="px-4 py-3.5">
-        <div className="flex min-h-[4.5rem] items-center">
-          <StatusPill
-            label={application.operationalStatus}
-            tone={
-              application.operationalStatus === "SLA breached" ||
-              application.operationalStatus === "Dormant"
-                ? "red"
-                : application.operationalStatus.includes("required")
-                  ? "amber"
-                  : application.operationalStatus === "Ready for review"
-                    ? "teal"
-                    : "green"
-            }
-          />
-        </div>
-      </td>
-      <td className="px-4 py-3.5">
-        <div className="flex min-h-[4.5rem] flex-col justify-center gap-2">
+        <div className="flex flex-col gap-2">
           <p className="font-semibold tabular-nums">{application.readiness.percentage}%</p>
+          {simulation ? (
+            <p className="text-xs font-semibold text-teal-800">
+              {simulation.currentReadiness}% to {simulation.simulatedReadiness}% · {formatDelta(simulation.readinessDelta)}
+            </p>
+          ) : null}
           <StatusPill label={application.readiness.label} tone={toneForReadiness(application.readiness.label)} />
         </div>
       </td>
       <td className="px-4 py-3.5">
-        <div className="flex min-h-[4.5rem] flex-col justify-center gap-2">
+        <div className="flex flex-col gap-2">
           <p className="font-semibold tabular-nums">{application.friction.score}</p>
+          {simulation ? (
+            <p className="text-xs font-semibold text-teal-800">
+              {simulation.currentFriction} to {simulation.simulatedFriction} · {formatDelta(simulation.frictionDelta)}
+            </p>
+          ) : null}
           <StatusPill label={application.friction.label} tone={toneForFriction(application.friction.label)} />
         </div>
       </td>
-      <td className="px-4 py-3.5">
-        <div className="flex min-h-[4.5rem] items-center">
-          <StatusPill label={application.slaStatus} tone={toneForSla(application.slaStatus)} />
-        </div>
+      <td className="px-4 py-3.5 text-slate-700">
+        <p className="max-w-[18rem] truncate" title={application.primaryBlocker}>
+          {application.primaryBlocker}
+        </p>
       </td>
       <td className="px-4 py-3.5 text-slate-700">
-        <div className="flex min-h-[4.5rem] items-center">
-          <p className="max-w-[16rem] truncate" title={nextBestAction}>
-            {nextBestAction}
-          </p>
-        </div>
+        <p className="max-w-[16rem] truncate" title={nextBestAction}>{nextBestAction}</p>
       </td>
       <td className="px-4 py-3.5">
-        <div className="min-h-[4.5rem]">
-          <p>{application.ownerTeam}</p>
-          <p className="mt-1 text-slate-600">{application.contactCount} contact(s)</p>
-        </div>
-      </td>
-      <td className="px-4 py-3.5 text-slate-700">
-        <div className="flex min-h-[4.5rem] items-center">
-          <p className="max-w-[16rem]" title={application.missingDocuments.join(", ") || "None"}>
-            {missingDocumentsSummary}
-          </p>
-        </div>
+        <p>{formatDate(application.lastCustomerActivityDate)}</p>
+        <p className="mt-1 text-xs text-slate-600">{application.daysInCurrentStage} day(s) in stage</p>
       </td>
       <td className="px-4 py-3.5">
-        <div className="min-h-[4.5rem]">
-          <p>{formatDate(application.lastCustomerActivityDate)}</p>
-          <p className="mt-1 text-slate-600">{application.daysInCurrentStage} day(s) in stage</p>
-        </div>
-      </td>
-      <td className="px-4 py-3.5">
-        <div className="flex min-h-[4.5rem] items-center justify-start">
-          <Link
-            href={`/applications/${application.id}`}
-            className={ui.buttonPrimary}
-          >
-            Open
-          </Link>
-        </div>
+        <Link href={`/applications/${application.id}`} className={ui.buttonPrimary}>
+          Open
+        </Link>
       </td>
     </tr>
   );
 }
 
-function summarizeMissingDocuments(documents: string[]) {
-  if (!documents.length) {
-    return "None";
-  }
+function MobileApplicationCard({ application }: { application: DisplayedApplication }) {
+  const simulation = application.simulation?.isAffected ? application.simulation.result : null;
 
-  if (documents.length <= 2) {
-    return documents.join(", ");
-  }
-
-  return `${documents.slice(0, 2).join(", ")} +${documents.length - 2} more`;
-}
-
-function MobileApplicationCard({ application }: { application: ApplicationWorkspace }) {
   return (
     <article className="rounded-[1.75rem] border border-slate-200 bg-white p-5 shadow-sm">
       <div className="flex flex-wrap gap-2">
@@ -490,14 +493,28 @@ function MobileApplicationCard({ application }: { application: ApplicationWorksp
       <h3 className="mt-4 text-lg font-semibold text-slate-950">
         {application.customerProfile.customerName}
       </h3>
+      <p className="mt-1 font-mono text-xs text-slate-500">{application.id}</p>
       <p className="mt-2 text-sm leading-6 text-slate-700">
         {application.primaryBlocker}
       </p>
       <dl className="mt-4 grid gap-3 text-sm text-slate-700">
         <div>
           <dt className="font-semibold text-slate-900">Readiness</dt>
-          <dd>{application.readiness.percentage}%</dd>
+          <dd>
+            {application.readiness.percentage}%
+            {simulation ? (
+              <span className="ml-2 font-semibold text-teal-800">
+                {simulation.currentReadiness}% → {simulation.simulatedReadiness}%
+              </span>
+            ) : null}
+          </dd>
         </div>
+        {simulation ? (
+          <div>
+            <dt className="font-semibold text-slate-900">Queue</dt>
+            <dd>{simulation.currentQueue} → {simulation.simulatedQueue}</dd>
+          </div>
+        ) : null}
         <div>
           <dt className="font-semibold text-slate-900">Missing docs</dt>
           <dd>{application.missingDocuments.join(", ") || "None"}</dd>
@@ -515,6 +532,10 @@ function MobileApplicationCard({ application }: { application: ApplicationWorksp
       </Link>
     </article>
   );
+}
+
+function formatDelta(delta: number) {
+  return `${delta > 0 ? "+" : ""}${delta}`;
 }
 
 function InputField({ label, children }: { label: string; children: ReactNode }) {

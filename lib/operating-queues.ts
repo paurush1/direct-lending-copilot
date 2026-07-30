@@ -78,19 +78,26 @@ export const operatingQueues: OperatingQueueDefinition[] = [
   },
 ] as const;
 
-export function filterApplicationsForQueue(
-  applications: ApplicationWorkspace[],
+function getOperatingQueue(application: ApplicationWorkspace) {
+  return application.decisionTrace.calculatedResult.operatingQueue;
+}
+
+export function filterApplicationsForQueue<T extends ApplicationWorkspace>(
+  applications: T[],
   queueKey: string,
 ) {
   switch (queueKey) {
     case "All active applications":
       return applications.filter((application) => application.lifecycleStage !== "Settled");
     case "High abandonment risk":
-    case "Rescue now":
       return applications.filter(
         (application) =>
           application.friction.label === "High friction" ||
           application.friction.label === "At risk of abandonment",
+      );
+    case "Rescue now":
+      return applications.filter(
+        (application) => getOperatingQueue(application) === "Rescue now",
       );
     case "Documents pending":
       return applications.filter((application) => application.missingDocuments.length > 0);
@@ -108,6 +115,7 @@ export function filterApplicationsForQueue(
     case "Ready for lending review":
       return applications.filter(
         (application) =>
+          getOperatingQueue(application) === "Ready for lending review" ||
           application.readiness.label === "Lending review ready" ||
           application.operationalStatus === "Ready for review",
       );

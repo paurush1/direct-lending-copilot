@@ -6,10 +6,12 @@ import type {
 } from "@/lib/types";
 import { getApplicationFrictionReasons } from "@/lib/friction";
 import { daysSince } from "@/lib/utils";
-
-function isReceivedOrReviewed(document: DocumentChecklistItem) {
-  return document.status === "Received" || document.status === "Reviewed";
-}
+import {
+  evaluateScoringEngine,
+  type ScoreEngineInput,
+  type ScoringDocumentInput,
+} from "@/lib/scoring-engine";
+import { activeScoringRuleSet } from "@/lib/rules/scoring-rule-set";
 
 function isBlockingGap(document: DocumentChecklistItem) {
   return (
@@ -21,52 +23,59 @@ function isBlockingGap(document: DocumentChecklistItem) {
   );
 }
 
+function toScoringDocuments(documents: DocumentChecklistItem[]): ScoringDocumentInput[] {
+  return documents.map((document) => ({
+    documentType: document.type,
+    documentName: document.name,
+    status: document.status,
+    required: document.required,
+    blocker: document.blocker,
+  }));
+}
+
+export function scoringInputFromApplication(application: BaseApplication): ScoreEngineInput {
+  const supportFollowUps = application.supportNotes.filter((note) => note.followUpRequired);
+  const incomeEvidenceIncomplete = application.missingDocuments.some((document) =>
+    [
+      "Latest payslips",
+      "Partner payslips",
+      "Bank statements",
+      "Bonus income evidence",
+      "Employment letter",
+      "Business activity statements",
+      "Rental income statement",
+      "Lease agreement",
+    ].includes(document),
+  );
+
+  return {
+    coreApplicationComplete: Boolean(application.customerProfile.customerName && application.loanRequest.loanPurpose),
+    identityKycComplete: true,
+    incomeAndLiabilityEvidenceComplete: !incomeEvidenceIncomplete,
+    valuationStatus: application.loanRequest.valuationStatus,
+    mandatoryDocuments: toScoringDocuments(application.documents),
+    creditAssessmentComplete:
+      application.stage === "Settlement preparation" || application.stage === "Settled",
+    settlementPreparationComplete: application.stage === "Settled",
+    customerContactCount: application.contactCount,
+    unresolvedQuestionPresent: supportFollowUps.length > 0,
+    daysInCurrentStage: application.daysInCurrentStage,
+    daysSinceLastCustomerActivity: daysSince(application.lastCustomerActivityDate),
+    highFrictionSupportNotePresent: application.supportNotes.some(
+      (note) => note.frictionLevel === "High",
+    ),
+    unresolvedFollowUpCount: supportFollowUps.length,
+    rejectedDocumentPresent: application.documents.some((document) => document.status === "Rejected"),
+    operationalStatus: application.operationalStatus,
+  };
+}
+
 export function scoreReadiness(application: BaseApplication): ReadinessAssessment {
-  const requiredDocuments = application.documents.filter(
-    (document) => document.required && document.status !== "Not applicable",
+  const engineResult = evaluateScoringEngine(scoringInputFromApplication(application));
+  const missingBlockers = application.documents.filter(isBlockingGap);
+  const receivedNotReviewed = application.documents.filter(
+    (document) => document.required && document.status === "Received",
   );
-  const receivedOrReviewed = requiredDocuments.filter(isReceivedOrReviewed);
-  const missingBlockers = requiredDocuments.filter(isBlockingGap);
-  const receivedNotReviewed = requiredDocuments.filter(
-    (document) => document.status === "Received",
-  );
-  const unresolvedSupport = application.supportNotes.filter(
-    (note) => note.followUpRequired,
-  ).length;
-  const missingCount = application.missingDocuments.length;
-
-  let score = 100;
-  score -= missingBlockers.length * 12;
-  score -= receivedNotReviewed.length * 4;
-  score -= unresolvedSupport * 6;
-  score -= Math.max(0, application.daysInCurrentStage - 2) * 2;
-  score -= application.stage === "Valuation pending" ? 6 : 0;
-  score -= application.stage === "Dormant / abandoned" ? 25 : 0;
-
-  if (application.customerProfile.applicantType === "Joint") {
-    score -= missingCount > 2 ? 5 : 0;
-  }
-
-  if (application.loanRequest.valuationStatus === "Reviewed") {
-    score += 4;
-  }
-
-  if (application.stage === "Settlement preparation" || application.stage === "Settled") {
-    score += 8;
-  }
-
-  score = Math.max(0, Math.min(100, Math.round(score)));
-
-  let label: ReadinessAssessment["label"] = "Not ready";
-
-  if (score >= 84) {
-    label = "Settlement prep ready";
-  } else if (score >= 66) {
-    label = "Lending review ready";
-  } else if (score >= 42) {
-    label = "Customer action required";
-  }
-
   const criticalBlockers = missingBlockers.map((document) => document.name);
   const secondaryBlockers = receivedNotReviewed.map(
     (document) => `${document.name} is received but still awaiting review`,
@@ -81,105 +90,49 @@ export function scoreReadiness(application: BaseApplication): ReadinessAssessmen
       ? criticalBlockers.slice(0, 3).map((blocker) => `Resolve ${blocker.toLowerCase()}`)
       : ["Confirm file is ready to move into lending specialist review"];
 
-  const evidence = [
-    `${receivedOrReviewed.length} of ${requiredDocuments.length} required checklist items are received or reviewed`,
-    `${application.missingDocuments.length} blocker document gap(s) remain`,
-    `${application.supportNotes.filter((note) => note.followUpRequired).length} unresolved support follow-up(s) are open`,
-    `Current stage is ${application.stage.toLowerCase()} after ${application.daysInCurrentStage} day(s)`,
-  ];
-
   return {
-    percentage: score,
-    label,
+    percentage: engineResult.readinessScore,
+    label: engineResult.readinessLabel,
     criticalBlockers,
     secondaryBlockers,
     mustHappenNext,
-    evidence,
+    evidence: engineResult.readinessContributions.map(
+      (contribution) =>
+        `${contribution.name}: ${contribution.points} of ${contribution.maxPoints ?? 0} point(s). ${contribution.rationale}`,
+    ),
   };
 }
 
 export function scoreFriction(application: BaseApplication): FrictionAssessment {
+  const engineResult = evaluateScoringEngine(scoringInputFromApplication(application));
   const reasons = getApplicationFrictionReasons(application);
-  const drivers = reasons.map((reason) => reason.label);
-  let score = 0;
-  const idleDays = daysSince(application.lastCustomerActivityDate);
-
-  for (const reason of reasons) {
-    if (reason.key === "application-dormant-after-document-request") {
-      score += 28;
-    } else if (
-      reason.key === "income-evidence-incomplete" ||
-      reason.key === "refinance-payout-missing" ||
-      reason.key === "document-rejected-not-assessment-ready"
-    ) {
-      score += 16;
-    } else if (
-      reason.key === "valuation-timing-uncertainty" ||
-      reason.key === "rental-income-evidence-missing" ||
-      reason.key === "joint-applicant-information-incomplete"
-    ) {
-      score += 14;
-    } else {
-      score += 12;
-    }
-  }
-
-  if (application.daysInCurrentStage >= 8) {
-    score += 14;
-  } else if (application.daysInCurrentStage >= 5) {
-    score += 8;
-  }
-
-  if (idleDays >= 5) {
-    score += 10;
-  }
-
-  if (application.contactCount >= 3) {
-    score += 8;
-  }
-
-  if (application.supportNotes.some((note) => note.frictionLevel === "High")) {
-    score += 8;
-  }
-
-  if (application.supportNotes.filter((note) => note.followUpRequired).length >= 2) {
-    score += 6;
-  }
-
-  score = Math.max(0, Math.min(100, score));
-
-  let label: FrictionAssessment["label"] = "Low friction";
-  let urgency: FrictionAssessment["urgency"] = "Monitor";
-
-  if (score >= 75) {
-    label = "At risk of abandonment";
-    urgency = "Immediate rescue";
-  } else if (score >= 55) {
-    label = "High friction";
-    urgency = "Priority follow-up";
-  } else if (score >= 30) {
-    label = "Moderate friction";
-    urgency = "Act this week";
-  }
+  const drivers = engineResult.frictionContributions
+    .filter((contribution) => contribution.points > 0)
+    .map((contribution) => contribution.name);
 
   return {
-    score,
-    label,
-    primaryReason: reasons[0]?.label ?? "No critical friction reason currently detected",
-    secondaryReasons: reasons.slice(1).map((reason) => reason.label),
+    score: engineResult.frictionScore,
+    label: engineResult.frictionLabel,
+    primaryReason:
+      drivers[0] ??
+      reasons[0]?.label ??
+      "No critical friction reason currently detected",
+    secondaryReasons:
+      drivers.length > 1
+        ? drivers.slice(1)
+        : reasons.slice(1).map((reason) => reason.label),
     topDrivers: drivers.slice(0, 4),
     affectedMetric:
       reasons[0]?.metricImpacted ?? "Customer effort score proxy",
-    suggestedIntervention:
-      reasons[0]?.recommendedIntervention ??
-      (label === "At risk of abandonment"
-        ? "Assign an immediate rescue follow-up and simplify the next ask."
-        : label === "High friction"
-          ? "Send a specific customer update and offer human support."
-          : label === "Moderate friction"
-            ? "Clarify the next step before repeat contact grows."
-            : "Monitor and keep normal proactive updates in place."),
-    urgency,
+    suggestedIntervention: engineResult.recommendedAction,
+    urgency:
+      engineResult.frictionScore >= activeScoringRuleSet.scoreThresholds.friction.atRiskOfAbandonment
+        ? "Immediate rescue"
+        : engineResult.frictionScore >= activeScoringRuleSet.scoreThresholds.friction.highFriction
+          ? "Priority follow-up"
+          : engineResult.frictionScore >= activeScoringRuleSet.scoreThresholds.friction.moderateFriction
+            ? "Act this week"
+            : "Monitor",
     ownerTeam: application.ownerTeam,
   };
 }

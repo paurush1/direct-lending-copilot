@@ -53,6 +53,7 @@ export const integrationEventSchema = z.discriminatedUnion("eventType", [
     eventTimestamp: z.string().datetime(),
     payload: z.object({
       valuationStatus: z.string().min(1),
+      estimatedPropertyValue: z.number().optional(),
     }),
   }),
 ]);

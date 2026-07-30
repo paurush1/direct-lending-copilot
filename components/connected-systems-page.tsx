@@ -1,6 +1,7 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import Link from "next/link";
+import { useEffect, useState } from "react";
 
 import { LoadingPanel } from "@/components/loading-panel";
 import { SectionCard } from "@/components/section-card";
@@ -8,35 +9,6 @@ import { StatusPill } from "@/components/status-pill";
 import { useApplicationStore } from "@/lib/application-store";
 import { ui } from "@/lib/ui";
 import { formatDate } from "@/lib/utils";
-
-type IntegrationResponse = {
-  sourceEventId: string;
-  auditEventId: string | null;
-  processingStatus: string;
-  previousState: {
-    readinessScore: number;
-    frictionScore: number;
-    operationalStatus: string;
-    operatingQueue: string;
-    documentStatus: string | null;
-  };
-  newState: {
-    readinessScore: number;
-    frictionScore: number;
-    operationalStatus: string;
-    operatingQueue: string;
-    documentStatus: string | null;
-  };
-  rulesTriggered: Array<{
-    ruleId: string;
-    ruleName: string;
-    result: string;
-    contribution: string;
-    rationale: string;
-  }>;
-  recommendedAction: string;
-  processedAt: string;
-};
 
 type IntegrationStatusCounts = {
   applications?: number;
@@ -46,6 +18,53 @@ type IntegrationStatusCounts = {
   auditEvents?: number;
 };
 
+type AdminSourcePayloadResponse = {
+  committed?: boolean;
+  ingestionRunId?: string;
+  importBatchId?: string;
+  sourceSystem?: string;
+  canonicalSource?: string;
+  recordsReceived?: number;
+  rawRecordsInserted?: number;
+  applicationsPersisted?: number;
+  applicationsCreated?: number;
+  applicationsUpdated?: number;
+  readBackApplicationIds?: string[];
+  missingReadBackApplicationIds?: string[];
+  visibleInWorkbench?: boolean;
+  databaseSchema?: string;
+  supabaseProjectRef?: string;
+  error?: string;
+  validationIssues?: string[];
+};
+
+const adminJsonPayloadTemplate = JSON.stringify(
+  [
+    {
+      customer_name: "API Demo Taylor Chen",
+      applicant_type: "Single",
+      loan_purpose: "Refinance",
+      requested_amount: 685000,
+      property_value: 950000,
+      lvr: 72,
+      stage: "Assessment ready",
+      days_in_stage: 1,
+      last_activity_date: "2026-07-30",
+      owner_team: "Direct lending operations",
+      readiness_score: 84,
+      friction_score: 28,
+      missing_documents: "",
+      support_notes: "API payload confirms final payslip and payout statement received.",
+      contact_count: 2,
+      valuation_status: "Reviewed",
+      primary_blocker: "No current blocker",
+      next_best_action: "Move file to lending review handoff",
+    },
+  ],
+  null,
+  2,
+);
+
 function statusCount(
   status: Record<string, unknown> | null,
   key: keyof IntegrationStatusCounts,
@@ -54,134 +73,108 @@ function statusCount(
   return counts?.[key] ?? 0;
 }
 
-const systems = [
-  {
-    name: "Mock LOS",
-    role: "Lifecycle and application-stage source signals",
-    status: "Synthetic source",
-  },
-  {
-    name: "Mock CRM",
-    role: "Customer contact history and unresolved-question signals",
-    status: "Synthetic source",
-  },
-  {
-    name: "Mock document portal",
-    role: "Document status changes used by this vertical slice",
-    status: "Event enabled",
-  },
-  {
-    name: "Rules engine",
-    role: "Deterministic readiness, friction, queue and trace evaluation",
-    status: "Server-side",
-  },
-] as const;
-
 export function ConnectedSystemsPage() {
-  const { hydrated, integrationStatus, refreshIntegratedApplication } = useApplicationStore();
-  const [token, setToken] = useState("");
-  const [result, setResult] = useState<IntegrationResponse | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [busyAction, setBusyAction] = useState<"send" | "reset" | null>(null);
+  const {
+    hydrated,
+    integrationStatus,
+    refreshIntegratedApplication,
+    activeRuleSimulation,
+    clearRuleSimulation,
+  } = useApplicationStore();
+  const [simulationClearNotice, setSimulationClearNotice] = useState<string | null>(null);
+  const [sourcePayloadToken, setSourcePayloadToken] = useState("");
+  const [sourcePayloadText, setSourcePayloadText] = useState(adminJsonPayloadTemplate);
+  const [sourcePayloadResult, setSourcePayloadResult] = useState<AdminSourcePayloadResponse | null>(null);
+  const [sourcePayloadError, setSourcePayloadError] = useState<string | null>(null);
+  const [sourcePayloadIssues, setSourcePayloadIssues] = useState<string[]>([]);
+  const [sourcePayloadSending, setSourcePayloadSending] = useState(false);
 
-  const previewEvent = useMemo(
-    () => ({
-      eventType: "DOCUMENT_STATUS_CHANGED",
-      sourceSystem: "MOCK_DOCUMENT_PORTAL",
-      sourceRecordId: "DOC-EXT-1001-REVIEWED",
-      applicationId: "APP-INTEGRATION-DEMO-001",
-      eventTimestamp: new Date().toISOString(),
-      payload: {
-        documentType: "Payout statement",
-        documentName: "Current lender payout statement",
-        newStatus: "Reviewed",
-      },
-    }),
-    [],
-  );
+  useEffect(() => {
+    if (!hydrated) {
+      return;
+    }
+
+    void refreshIntegratedApplication();
+  }, [hydrated, refreshIntegratedApplication]);
 
   if (!hydrated) {
-    return <LoadingPanel label="Loading connected systems..." />;
+    return <LoadingPanel label="Loading source configuration..." />;
   }
 
-  async function sendEvent() {
-    setBusyAction("send");
-    setError(null);
-    setResult(null);
+  async function sendSourcePayload() {
+    setSourcePayloadSending(true);
+    setSourcePayloadError(null);
+    setSourcePayloadIssues([]);
+    setSourcePayloadResult(null);
 
-    const response = await fetch("/api/integrations/events", {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "x-demo-token": token,
-      },
-      body: JSON.stringify({
-        ...previewEvent,
-        eventTimestamp: new Date().toISOString(),
-      }),
-    });
-    const payload = await response.json();
+    let parsedPayload: unknown;
 
-    if (!response.ok) {
-      setError(payload.error ?? "Event processing failed.");
-      setBusyAction(null);
+    try {
+      parsedPayload = JSON.parse(sourcePayloadText);
+    } catch {
+      setSourcePayloadError("Payload must be valid JSON before it can be sent.");
+      setSourcePayloadSending(false);
       return;
     }
 
-    setResult(payload as IntegrationResponse);
-    await refreshIntegratedApplication();
-    setBusyAction(null);
-  }
-
-  async function resetScenario() {
-    setBusyAction("reset");
-    setError(null);
-    setResult(null);
-
-    const response = await fetch("/api/demo/reset", {
-      method: "POST",
-      headers: {
-        "x-demo-token": token,
-      },
-    });
-    const payload = await response.json();
-
-    if (!response.ok) {
-      setError(payload.error ?? "Scenario reset failed.");
-      setBusyAction(null);
-      return;
+    if (activeRuleSimulation) {
+      clearRuleSimulation();
+      setSimulationClearNotice(
+        "Simulation mode was exited because the Admin JSON payload changed the persisted application dataset.",
+      );
     }
 
-    await refreshIntegratedApplication();
-    setBusyAction(null);
+    try {
+      const response = await fetch("/api/admin/source-payload", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-demo-token": sourcePayloadToken,
+        },
+        body: JSON.stringify({
+          sourceName: "Admin Source configuration JSON payload",
+          payload: parsedPayload,
+        }),
+      });
+      const payload = (await response.json()) as AdminSourcePayloadResponse;
+
+      if (!response.ok) {
+        setSourcePayloadError(payload.error ?? "Admin JSON payload import failed.");
+        setSourcePayloadIssues(payload.validationIssues ?? []);
+        return;
+      }
+
+      setSourcePayloadResult(payload);
+      await refreshIntegratedApplication();
+    } catch (error) {
+      setSourcePayloadError(
+        error instanceof Error ? error.message : "Admin JSON payload import failed.",
+      );
+    } finally {
+      setSourcePayloadSending(false);
+    }
   }
 
   return (
     <div className="space-y-8">
-      <SectionCard
-        eyebrow="Connected systems"
-        title="Functional integration demo"
-        description="A synthetic document event is accepted by a Next API route, persisted, evaluated by deterministic rules, audited, and reflected across the workspace."
-      >
-        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-          {systems.map((system) => (
-            <article key={system.name} className="rounded-[1.5rem] border border-slate-200 bg-slate-50 p-5">
-              <StatusPill label={system.status} tone={system.status === "Event enabled" ? "teal" : "blue"} />
-              <h2 className="mt-4 text-lg font-semibold text-slate-950">{system.name}</h2>
-              <p className="mt-2 text-sm leading-6 text-slate-700">{system.role}</p>
-            </article>
-          ))}
+      {simulationClearNotice ? (
+        <div className="rounded-[1.5rem] border border-amber-300 bg-amber-50 p-4 text-sm font-semibold text-amber-950">
+          {simulationClearNotice}
         </div>
-      </SectionCard>
+      ) : null}
 
       <SectionCard
-        eyebrow="Health"
-        title="Runtime configuration"
-        description="The status below is returned by the live API. The UI does not read or display server secrets."
+        eyebrow="Credential status"
+        title="Runtime and Supabase status"
+        description="This status is returned by the live server API. The browser never reads or displays Supabase secret keys."
       >
-        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-5">
+        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-6">
           <MetricTile label="Data mode" value={String(integrationStatus?.dataMode ?? "Checking")} />
           <MetricTile label="Database health" value={String(integrationStatus?.databaseHealth ?? "Checking")} />
+          <MetricTile
+            label="Payload API guard"
+            value={integrationStatus?.demoEventApiEnabled ? "Token configured" : "Token missing"}
+          />
           <MetricTile label="Applications" value={String(statusCount(integrationStatus, "applications"))} />
           <MetricTile label="Source events" value={String(statusCount(integrationStatus, "sourceEvents"))} />
           <MetricTile
@@ -199,107 +192,138 @@ export function ConnectedSystemsPage() {
       </SectionCard>
 
       <SectionCard
-        eyebrow="Event simulator"
-        title="Send payout-statement reviewed event"
-        description="This demonstrates the requested vertical slice for APP-INTEGRATION-DEMO-001 / Alex Morgan."
+        eyebrow="Admin source configuration"
+        title="Send JSON source payload"
+        description="Use this to demonstrate a source-shaped JSON message being validated, committed to Supabase, and read back by the Applications Workbench."
       >
-        <div className="grid gap-6 xl:grid-cols-[0.8fr_1.2fr]">
-          <div className="space-y-4">
-            <label className="block text-sm font-semibold text-slate-950" htmlFor="demo-token">
-              Demo API token
-            </label>
-            <input
-              id="demo-token"
-              type="password"
-              value={token}
-              onChange={(event) => setToken(event.target.value)}
-              placeholder="Enter the demo event token"
-              className="w-full rounded-2xl border border-slate-300 bg-white px-4 py-3 text-sm text-slate-950 outline-none focus:border-teal-700 focus:ring-4 focus:ring-teal-100"
-            />
-            <div className="flex flex-wrap gap-3">
+        <div className="grid gap-6 xl:grid-cols-[1fr_0.9fr]">
+          <div>
+            <div className="rounded-[1.5rem] border border-slate-200 bg-slate-950 p-5 text-sm text-slate-100">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <p className="font-semibold text-white">Editable API payload</p>
+                  <p className="mt-1 text-slate-300">
+                    Flat JSON source fields are mapped through the normalized foundation import path.
+                  </p>
+                </div>
+                <StatusPill label="Preview-only source console" tone="blue" />
+              </div>
+              <textarea
+                value={sourcePayloadText}
+                onChange={(event) => setSourcePayloadText(event.target.value)}
+                rows={18}
+                spellCheck={false}
+                className="mt-4 w-full rounded-[1.25rem] border border-slate-700 bg-slate-900 px-4 py-3 font-mono text-xs leading-6 text-slate-100 outline-none transition placeholder:text-slate-400 focus:border-teal-300 focus:ring-2 focus:ring-teal-300/30"
+                aria-label="Admin JSON source payload"
+              />
+            </div>
+
+            <div className="mt-4 flex flex-wrap gap-3">
+              <label className="w-full max-w-md text-sm font-semibold text-slate-950" htmlFor="source-payload-token">
+                Demo admin token
+                <input
+                  id="source-payload-token"
+                  type="password"
+                  value={sourcePayloadToken}
+                  onChange={(event) => setSourcePayloadToken(event.target.value)}
+                  placeholder="Enter demo admin token"
+                  className="mt-2 w-full rounded-2xl border border-slate-300 bg-white px-4 py-3 text-sm text-slate-950 outline-none transition focus:border-teal-700 focus:ring-4 focus:ring-teal-100"
+                />
+              </label>
+            </div>
+
+            <div className="mt-4 flex flex-wrap gap-3">
               <button
                 type="button"
-                onClick={sendEvent}
-                disabled={!token || busyAction !== null}
+                onClick={() => void sendSourcePayload()}
+                disabled={sourcePayloadSending || !sourcePayloadToken}
                 className={ui.buttonPrimary}
               >
-                {busyAction === "send" ? "Sending event..." : "Send event"}
+                {sourcePayloadSending ? "Sending payload..." : "Send API payload"}
               </button>
               <button
                 type="button"
-                onClick={resetScenario}
-                disabled={!token || busyAction !== null}
+                onClick={() => {
+                  setSourcePayloadText(adminJsonPayloadTemplate);
+                  setSourcePayloadError(null);
+                  setSourcePayloadIssues([]);
+                }}
+                disabled={sourcePayloadSending}
                 className={ui.buttonSecondary}
               >
-                {busyAction === "reset" ? "Resetting..." : "Reset scenario"}
+                Reset sample payload
               </button>
+              <Link className={ui.buttonSecondary} href="/applications">
+                Open Applications Workbench
+              </Link>
             </div>
-            {error ? (
-              <p className="rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-semibold text-red-800">
-                {error}
-              </p>
+
+            {sourcePayloadError ? (
+              <div className="mt-4 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900">
+                <p className="font-semibold">{sourcePayloadError}</p>
+                {sourcePayloadIssues.length > 0 ? (
+                  <ul className="mt-2 space-y-1">
+                    {sourcePayloadIssues.map((issue) => (
+                      <li key={issue}>{issue}</li>
+                    ))}
+                  </ul>
+                ) : null}
+              </div>
             ) : null}
           </div>
 
-          <div className="rounded-[1.5rem] border border-slate-200 bg-slate-950 p-5 text-sm text-slate-100">
-            <p className="mb-3 font-semibold text-white">Preview payload</p>
-            <pre className="max-h-[26rem] overflow-auto whitespace-pre-wrap break-words">
-              {JSON.stringify(previewEvent, null, 2)}
-            </pre>
+          <div className="space-y-4">
+            <div className="rounded-[1.5rem] border border-teal-200 bg-teal-50 p-5">
+              <StatusPill label="Supabase foundation path" tone="teal" />
+              <p className="mt-4 text-sm font-semibold text-slate-950">What this demonstrates</p>
+              <p className="mt-2 text-sm leading-6 text-slate-700">
+                The payload is sent to a Next.js API route, validated as an application source
+                record, written as raw source data, normalized into foundation tables, and then
+                refreshed into the Workbench from Supabase.
+              </p>
+              <p className="mt-3 text-xs font-semibold uppercase tracking-[0.14em] text-teal-900">
+                Canonical source: Uploaded JSON / source demo: Admin JSON payload
+              </p>
+            </div>
+
+            <div className="rounded-[1.5rem] border border-slate-200 bg-white p-5">
+              <p className="text-sm font-semibold text-slate-950">Database commit proof</p>
+              {sourcePayloadResult ? (
+                <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                  <MetricTile
+                    label="Commit status"
+                    value={sourcePayloadResult.committed ? "Committed" : "Not committed"}
+                  />
+                  <MetricTile label="Ingestion run" value={sourcePayloadResult.ingestionRunId ?? "Not returned"} />
+                  <MetricTile label="Raw records inserted" value={String(sourcePayloadResult.rawRecordsInserted ?? 0)} />
+                  <MetricTile label="Applications persisted" value={String(sourcePayloadResult.applicationsPersisted ?? 0)} />
+                  <MetricTile label="Created" value={String(sourcePayloadResult.applicationsCreated ?? 0)} />
+                  <MetricTile label="Updated" value={String(sourcePayloadResult.applicationsUpdated ?? 0)} />
+                  <MetricTile label="Workbench read-back" value={sourcePayloadResult.visibleInWorkbench ? "Visible" : "Check needed"} />
+                  <MetricTile label="Supabase project" value={sourcePayloadResult.supabaseProjectRef ?? "Not returned"} />
+                </div>
+              ) : (
+                <p className="mt-3 rounded-2xl bg-slate-50 px-4 py-3 text-sm leading-6 text-slate-700">
+                  Send the payload to show the committed ingestion run, raw record count,
+                  created/updated application count and Workbench read-back status.
+                </p>
+              )}
+
+              {sourcePayloadResult?.readBackApplicationIds?.length ? (
+                <p className="mt-4 break-words rounded-2xl bg-slate-50 px-4 py-3 text-sm leading-6 text-slate-700">
+                  Read back application ID(s): {sourcePayloadResult.readBackApplicationIds.join(", ")}
+                </p>
+              ) : null}
+
+              {sourcePayloadResult?.missingReadBackApplicationIds?.length ? (
+                <p className="mt-4 break-words rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm leading-6 text-amber-950">
+                  Not yet visible in Workbench read-back: {sourcePayloadResult.missingReadBackApplicationIds.join(", ")}
+                </p>
+              ) : null}
+            </div>
           </div>
         </div>
       </SectionCard>
-
-      {result ? (
-        <SectionCard
-          eyebrow="Processing result"
-          title="Persisted before and after"
-          description="These values come from the API response after persistence, rules, trace, and audit creation."
-        >
-          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-            <MetricTile label="Processing status" value={result.processingStatus} />
-            <MetricTile label="Source event ID" value={result.sourceEventId} />
-            <MetricTile label="Audit event ID" value={result.auditEventId ?? "Not created"} />
-            <MetricTile label="Processed at" value={formatDate(result.processedAt)} />
-          </div>
-          <div className="mt-6 grid gap-4 xl:grid-cols-2">
-            <StateCard title="Previous state" state={result.previousState} />
-            <StateCard title="New state" state={result.newState} />
-          </div>
-          <div className="mt-6 rounded-[1.5rem] border border-slate-200 bg-slate-50 p-5">
-            <p className="text-sm font-semibold text-slate-950">Recommended action</p>
-            <p className="mt-2 text-sm leading-6 text-slate-700">{result.recommendedAction}</p>
-          </div>
-          <div className={`mt-6 ${ui.tableShell}`}>
-            <div className="overflow-x-auto">
-              <table className="min-w-full text-left text-sm">
-                <thead className={ui.tableHead}>
-                  <tr>
-                    {["Rule", "Result", "Contribution", "Rationale"].map((heading) => (
-                      <th key={heading} className="px-4 py-3 font-semibold">{heading}</th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200">
-                  {result.rulesTriggered.map((rule) => (
-                    <tr key={rule.ruleId} className={ui.tableRow}>
-                      <td className="px-4 py-4">
-                        <p className="font-semibold text-slate-950">{rule.ruleId}</p>
-                        <p className="mt-1 text-slate-700">{rule.ruleName}</p>
-                      </td>
-                      <td className="px-4 py-4">
-                        <StatusPill label={rule.result} tone={rule.result === "met" ? "green" : "white"} />
-                      </td>
-                      <td className="px-4 py-4 text-slate-700">{rule.contribution}</td>
-                      <td className="px-4 py-4 text-slate-700">{rule.rationale}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </SectionCard>
-      ) : null}
     </div>
   );
 }
@@ -310,41 +334,5 @@ function MetricTile({ label, value }: { label: string; value: string }) {
       <p className="text-sm font-medium text-slate-700">{label}</p>
       <p className="mt-2 break-words text-base font-semibold tracking-tight text-slate-950">{value}</p>
     </div>
-  );
-}
-
-function StateCard({
-  title,
-  state,
-}: {
-  title: string;
-  state: IntegrationResponse["previousState"];
-}) {
-  return (
-    <article className="rounded-[1.5rem] border border-slate-200 bg-white p-5">
-      <p className="text-sm font-semibold text-slate-950">{title}</p>
-      <dl className="mt-4 grid gap-3 text-sm text-slate-700 sm:grid-cols-2">
-        <div>
-          <dt className="font-semibold text-slate-900">Readiness</dt>
-          <dd>{state.readinessScore}%</dd>
-        </div>
-        <div>
-          <dt className="font-semibold text-slate-900">Friction</dt>
-          <dd>{state.frictionScore}</dd>
-        </div>
-        <div>
-          <dt className="font-semibold text-slate-900">Status</dt>
-          <dd>{state.operationalStatus}</dd>
-        </div>
-        <div>
-          <dt className="font-semibold text-slate-900">Queue</dt>
-          <dd>{state.operatingQueue}</dd>
-        </div>
-        <div>
-          <dt className="font-semibold text-slate-900">Document</dt>
-          <dd>{state.documentStatus ?? "Not captured"}</dd>
-        </div>
-      </dl>
-    </article>
   );
 }

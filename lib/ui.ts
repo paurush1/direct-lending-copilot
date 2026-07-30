@@ -14,4 +14,7 @@ export const ui = {
   tableShell: "table-shell",
   tableHead: "table-head",
   tableRow: "table-row",
+  badgeNeutral: "badge-neutral",
+  badgeSuccess: "badge-success",
+  badgeWarning: "badge-warning",
 } as const;

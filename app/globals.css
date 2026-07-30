@@ -289,6 +289,36 @@ td {
   background: #eff6ff;
 }
 
+.badge-neutral,
+.badge-success,
+.badge-warning {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  padding: 0.35rem 0.7rem;
+  font-size: 0.75rem;
+  font-weight: 800;
+  line-height: 1.1;
+}
+
+.badge-neutral {
+  border: 1px solid #bfdbfe;
+  background: var(--blue-light);
+  color: #1e3a8a;
+}
+
+.badge-success {
+  border: 1px solid #99f6e4;
+  background: var(--green-light);
+  color: #064e3b;
+}
+
+.badge-warning {
+  border: 1px solid #fcd34d;
+  background: var(--amber-light);
+  color: #78350f;
+}
+
 .is-disabled {
   opacity: 0.55;
   cursor: not-allowed;

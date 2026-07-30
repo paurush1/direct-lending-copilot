@@ -1,4 +1,5 @@
 export const suggestedChatPrompts = [
+  "What changed in this application and why?",
   "Why is this application stuck?",
   "What documents are missing?",
   "What should we ask the customer?",

@@ -3,11 +3,11 @@ import {
   applyEventToSnapshot,
   buildSourceEventRecord,
   createIntegratedDemoSeed,
+  createIntegratedDemoSeeds,
   sourceEventKey,
 } from "@/lib/server/integrations/processor";
 import { getApplicationState } from "@/lib/server/integrations/rules";
 import {
-  integratedDemoApplicationId,
   type IntegratedApplicationSnapshot,
   type IntegratedRepository,
   type IntegratedSourceEventRecord,
@@ -16,7 +16,9 @@ import {
   type ProcessSourceEventResult,
 } from "@/lib/server/integrations/types";
 
-let localSnapshot = createIntegratedDemoSeed();
+let localSnapshots = new Map(
+  createIntegratedDemoSeeds().map((snapshot) => [snapshot.application.id, snapshot]),
+);
 const processedEventKeys = new Map<string, ProcessSourceEventResult>();
 
 function cloneSnapshot(snapshot: IntegratedApplicationSnapshot): IntegratedApplicationSnapshot {
@@ -33,12 +35,46 @@ function countsFor(snapshot: IntegratedApplicationSnapshot): IntegrationStatus["
   };
 }
 
+function aggregateCounts(): IntegrationStatus["counts"] {
+  return [...localSnapshots.values()].reduce<IntegrationStatus["counts"]>(
+    (counts, snapshot) => {
+      const snapshotCounts = countsFor(snapshot);
+      return {
+        applications: counts.applications + snapshotCounts.applications,
+        documents: counts.documents + snapshotCounts.documents,
+        customerInteractions: counts.customerInteractions + snapshotCounts.customerInteractions,
+        sourceEvents: counts.sourceEvents + snapshotCounts.sourceEvents,
+        auditEvents: counts.auditEvents + snapshotCounts.auditEvents,
+      };
+    },
+    {
+      applications: 0,
+      documents: 0,
+      customerInteractions: 0,
+      sourceEvents: 0,
+      auditEvents: 0,
+    },
+  );
+}
+
 function latestEventByStatus(status: IntegratedSourceEventRecord["processingStatus"]) {
   return (
-    localSnapshot.sourceEvents
+    [...localSnapshots.values()]
+      .flatMap((snapshot) => snapshot.sourceEvents)
       .filter((event) => event.processingStatus === status)
       .sort((left, right) => right.createdAt.localeCompare(left.createdAt))[0] ?? null
   );
+}
+
+function resetProcessedKeysForApplication(applicationId: string) {
+  for (const [key, result] of processedEventKeys.entries()) {
+    if (
+      result.previousState.applicationId === applicationId ||
+      result.newState.applicationId === applicationId
+    ) {
+      processedEventKeys.delete(key);
+    }
+  }
 }
 
 export const localIntegratedRepository: IntegratedRepository = {
@@ -58,7 +94,7 @@ export const localIntegratedRepository: IntegratedRepository = {
         env.dataMode === "hybrid" && !env.supabaseConfigured
           ? "Hybrid mode requested, but Supabase is not configured. Using local fallback."
           : "Local deterministic fallback is active.",
-      counts: countsFor(localSnapshot),
+      counts: aggregateCounts(),
       latestProcessedEvent: latestEventByStatus("processed"),
       latestFailedEvent: latestEventByStatus("failed"),
       lastHealthCheckAt: new Date().toISOString(),
@@ -66,43 +102,42 @@ export const localIntegratedRepository: IntegratedRepository = {
   },
 
   async getIntegratedApplications() {
-    return [cloneSnapshot(localSnapshot)];
+    return [...localSnapshots.values()].map(cloneSnapshot);
   },
 
   async getIntegratedApplication(id: string) {
-    if (id !== localSnapshot.application.id) {
-      return null;
-    }
-
-    return cloneSnapshot(localSnapshot);
+    const snapshot = localSnapshots.get(id);
+    return snapshot ? cloneSnapshot(snapshot) : null;
   },
 
   async getDocumentsForApplication(id: string) {
-    return id === localSnapshot.application.id ? cloneSnapshot(localSnapshot).documents : [];
+    return localSnapshots.has(id) ? cloneSnapshot(localSnapshots.get(id)!).documents : [];
   },
 
   async getInteractionsForApplication(id: string) {
-    return id === localSnapshot.application.id ? cloneSnapshot(localSnapshot).interactions : [];
+    return localSnapshots.has(id) ? cloneSnapshot(localSnapshots.get(id)!).interactions : [];
   },
 
   async getSourceEventsForApplication(id: string) {
-    return id === localSnapshot.application.id ? cloneSnapshot(localSnapshot).sourceEvents : [];
+    return localSnapshots.has(id) ? cloneSnapshot(localSnapshots.get(id)!).sourceEvents : [];
   },
 
   async getPolicyEvaluationsForApplication(id: string) {
-    return id === localSnapshot.application.id ? cloneSnapshot(localSnapshot).policyEvaluations : [];
+    return localSnapshots.has(id) ? cloneSnapshot(localSnapshots.get(id)!).policyEvaluations : [];
   },
 
   async getDecisionTracesForApplication(id: string) {
-    return id === localSnapshot.application.id ? cloneSnapshot(localSnapshot).decisionTraces : [];
+    return localSnapshots.has(id) ? cloneSnapshot(localSnapshots.get(id)!).decisionTraces : [];
   },
 
   async getAuditEventsForApplication(id: string) {
-    return id === localSnapshot.application.id ? cloneSnapshot(localSnapshot).auditEvents : [];
+    return localSnapshots.has(id) ? cloneSnapshot(localSnapshots.get(id)!).auditEvents : [];
   },
 
   async processSourceEvent(event: IntegrationEventInput) {
-    if (event.applicationId !== integratedDemoApplicationId) {
+    const snapshot = localSnapshots.get(event.applicationId);
+
+    if (!snapshot) {
       throw new Error(`Application ${event.applicationId} was not found.`);
     }
 
@@ -119,7 +154,7 @@ export const localIntegratedRepository: IntegratedRepository = {
     const now = new Date().toISOString();
     const sourceEvent = buildSourceEventRecord(event, now);
     const processed = applyEventToSnapshot({
-      snapshot: localSnapshot,
+      snapshot,
       event,
       sourceEventId: sourceEvent.id,
       now,
@@ -135,25 +170,35 @@ export const localIntegratedRepository: IntegratedRepository = {
       processedAt: now,
     };
 
-    localSnapshot = {
+    localSnapshots.set(event.applicationId, {
       application: processed.application,
       documents: processed.documents,
       interactions: processed.interactions,
-      sourceEvents: [sourceEvent, ...localSnapshot.sourceEvents],
-      policyEvaluations: [...processed.policyEvaluations, ...localSnapshot.policyEvaluations],
-      decisionTraces: [processed.decisionTrace, ...localSnapshot.decisionTraces],
-      auditEvents: [processed.auditEvent, ...localSnapshot.auditEvents],
-    };
+      sourceEvents: [sourceEvent, ...snapshot.sourceEvents],
+      policyEvaluations: [...processed.policyEvaluations, ...snapshot.policyEvaluations],
+      decisionTraces: [processed.decisionTrace, ...snapshot.decisionTraces],
+      auditEvents: [processed.auditEvent, ...snapshot.auditEvents],
+    });
     processedEventKeys.set(key, result);
 
     return result;
   },
 
-  async resetIntegratedScenario() {
-    localSnapshot = createIntegratedDemoSeed();
+  async resetIntegratedScenario(id) {
+    const seed = createIntegratedDemoSeed(id);
+    localSnapshots.set(seed.application.id, seed);
+    resetProcessedKeysForApplication(seed.application.id);
+
+    return cloneSnapshot(seed);
+  },
+
+  async resetAllIntegratedScenarios() {
+    localSnapshots = new Map(
+      createIntegratedDemoSeeds().map((snapshot) => [snapshot.application.id, snapshot]),
+    );
     processedEventKeys.clear();
 
-    return cloneSnapshot(localSnapshot);
+    return [...localSnapshots.values()].map(cloneSnapshot);
   },
 };
 
@@ -172,7 +217,7 @@ export function buildAlreadyProcessedResult({
   const audit =
     snapshot.auditEvents.find((item) => item.sourceEventId === sourceEvent.id) ??
     snapshot.auditEvents[0];
-  const fallbackState = getApplicationState(snapshot.application, snapshot.documents);
+  const fallbackState = getApplicationState(snapshot.application, snapshot.documents, snapshot.interactions);
 
   return {
     sourceEventId: sourceEvent.id,

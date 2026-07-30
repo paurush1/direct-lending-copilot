@@ -1,5 +1,6 @@
 import type { DocumentStatus, LifecycleStage, OperationalStatus } from "@/lib/types";
 import { evaluateIntegratedRules, getApplicationState } from "@/lib/server/integrations/rules";
+import { createIntegratedDemoSeed, createIntegratedDemoSeeds } from "@/lib/server/integrations/scenarios";
 import type {
   IntegratedApplicationRecord,
   IntegratedApplicationSnapshot,
@@ -14,77 +15,14 @@ import type {
   ProcessSourceEventResult,
 } from "@/lib/server/integrations/types";
 
+export { createIntegratedDemoSeed, createIntegratedDemoSeeds };
+
 export function makeId(prefix: string) {
   if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
     return `${prefix}-${crypto.randomUUID()}`;
   }
 
   return `${prefix}-${Date.now()}-${Math.round(Math.random() * 100000)}`;
-}
-
-export function createIntegratedDemoSeed(now = new Date().toISOString()): IntegratedApplicationSnapshot {
-  return {
-    application: {
-      id: "APP-INTEGRATION-DEMO-001",
-      customerName: "Alex Morgan",
-      lifecycleStage: "Evidence and verification",
-      operationalStatus: "Customer action required",
-      readinessScore: 54,
-      frictionScore: 76,
-      operatingQueue: "Rescue now",
-      primaryBlocker: "Payout statement missing",
-      ownerTeam: "Refinance pod",
-      daysInStatus: 8,
-      valuationStatus: "Reviewed",
-      updatedAt: now,
-    },
-    documents: [
-      {
-        id: makeId("doc"),
-        applicationId: "APP-INTEGRATION-DEMO-001",
-        documentType: "Payout statement",
-        documentName: "Current lender payout statement",
-        status: "Missing",
-        required: true,
-        blocker: true,
-        sourceSystem: "MOCK_DOCUMENT_PORTAL",
-        sourceRecordId: "DOC-EXT-1001",
-        receivedAt: null,
-        reviewedAt: null,
-        updatedAt: now,
-      },
-    ],
-    interactions: [
-      {
-        id: makeId("interaction"),
-        applicationId: "APP-INTEGRATION-DEMO-001",
-        channel: "Web chat",
-        interactionType: "Customer question",
-        summary: "Customer asked which payout document is required for the refinance.",
-        unresolvedQuestion: "Which exact payout statement should I request from my current lender?",
-        promisedAction: "Send payout statement guidance.",
-        occurredAt: "2026-07-23T09:30:00.000Z",
-        sourceSystem: "MOCK_CRM",
-        sourceRecordId: "CRM-EXT-2001",
-      },
-      {
-        id: makeId("interaction"),
-        applicationId: "APP-INTEGRATION-DEMO-001",
-        channel: "Phone",
-        interactionType: "Repeat contact",
-        summary: "Customer contacted support again because the application had not progressed.",
-        unresolvedQuestion: "Why has the application not moved after I uploaded other documents?",
-        promisedAction: "Specialist callback requested.",
-        occurredAt: "2026-07-26T11:00:00.000Z",
-        sourceSystem: "MOCK_CRM",
-        sourceRecordId: "CRM-EXT-2002",
-      },
-    ],
-    sourceEvents: [],
-    policyEvaluations: [],
-    decisionTraces: [],
-    auditEvents: [],
-  };
 }
 
 function coerceLifecycleStage(value: unknown, fallback: LifecycleStage): LifecycleStage {
@@ -156,7 +94,7 @@ export function applyEventToSnapshot({
   let interactions: IntegratedInteractionRecord[] = snapshot.interactions.map((interaction) => ({
     ...interaction,
   }));
-  const previousState = getApplicationState(application, documents);
+  const previousState = getApplicationState(application, documents, interactions);
 
   if (event.eventType === "DOCUMENT_STATUS_CHANGED") {
     const payload = event.payload as {
@@ -232,15 +170,33 @@ export function applyEventToSnapshot({
       valuationStatus: payload.valuationStatus,
       updatedAt: now,
     };
+    documents = documents.map((document) => {
+      const valuationDocument =
+        document.documentType === "Valuation outcome" ||
+        document.documentName.toLowerCase().includes("valuation");
+
+      if (!valuationDocument) {
+        return document;
+      }
+
+      return {
+        ...document,
+        status: payload.valuationStatus === "Reviewed" ? "Reviewed" : document.status,
+        receivedAt: document.receivedAt ?? now,
+        reviewedAt: payload.valuationStatus === "Reviewed" ? now : document.reviewedAt,
+        updatedAt: now,
+      };
+    });
   }
 
   const evaluated = evaluateIntegratedRules({
     application,
     documents,
     interactions,
+    eventType: event.eventType,
     now,
   });
-  const newState = getApplicationState(evaluated.application, documents);
+  const newState = getApplicationState(evaluated.application, documents, interactions);
   const policyEvaluations = buildPolicyEvaluationRecords({
     applicationId: event.applicationId,
     sourceEventId,

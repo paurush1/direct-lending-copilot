@@ -271,6 +271,58 @@ function baseHumanReviewNote() {
   return "Draft guidance only. Human review required.";
 }
 
+function inferIntegrationOutcomeType(ruleIds: string[]) {
+  if (ruleIds.includes("RULE-CRM-ESCALATION-001")) {
+    return "escalated customer friction";
+  }
+
+  if (ruleIds.includes("RULE-VAL-001")) {
+    return "completed a third-party dependency";
+  }
+
+  if (ruleIds.includes("RULE-DOC-PARTIAL-001")) {
+    return "produced partial progress";
+  }
+
+  if (ruleIds.includes("RULE-DOC-002") || ruleIds.includes("RULE-READY-001")) {
+    return "resolved a blocker";
+  }
+
+  return "updated the operational state";
+}
+
+function changedStateSummary(
+  previousState: Record<string, unknown>,
+  newState: Record<string, unknown>,
+) {
+  const changes = [
+    ["readiness", previousState.readinessScore, newState.readinessScore, "%"],
+    ["friction", previousState.frictionScore, newState.frictionScore, ""],
+    ["status", previousState.operationalStatus, newState.operationalStatus, ""],
+    ["queue", previousState.operatingQueue, newState.operatingQueue, ""],
+    ["blocker", previousState.primaryBlocker ?? "none", newState.primaryBlocker ?? "none", ""],
+    ["valuation", previousState.valuationStatus ?? "not captured", newState.valuationStatus ?? "not captured", ""],
+    ["interaction count", previousState.interactionCount ?? "not captured", newState.interactionCount ?? "not captured", ""],
+  ]
+    .filter(([, previous, next]) => previous !== next)
+    .map(([label, previous, next, suffix]) => `${label}: ${String(previous)}${suffix} to ${String(next)}${suffix}`);
+
+  const previousDocuments = previousState.documentStatuses as Record<string, string> | undefined;
+  const nextDocuments = newState.documentStatuses as Record<string, string> | undefined;
+
+  if (previousDocuments && nextDocuments) {
+    for (const [documentName, previousStatus] of Object.entries(previousDocuments)) {
+      const nextStatus = nextDocuments[documentName];
+
+      if (nextStatus && nextStatus !== previousStatus) {
+        changes.push(`${documentName}: ${previousStatus} to ${nextStatus}`);
+      }
+    }
+  }
+
+  return changes;
+}
+
 function portfolioResponse(
   response: PortfolioChatResponse,
 ): PortfolioChatResponse {
@@ -309,20 +361,24 @@ export function chatWithApplicationFile(
 
   if (
     latestTrace &&
-    (lowered.includes("what changed") ||
-      lowered.includes("alex morgan") ||
-      lowered.includes("why did it change"))
+    (lowered.includes("what changed") || lowered.includes("why did it change"))
   ) {
     const metRules = latestTrace.rulesTriggered
       .filter((rule) => rule.result === "met")
       .map((rule) => `${rule.ruleId}: ${rule.contribution}`);
+    const metRuleIds = latestTrace.rulesTriggered
+      .filter((rule) => rule.result === "met")
+      .map((rule) => rule.ruleId);
+    const changes = changedStateSummary(latestTrace.previousState, latestTrace.newState);
+    const outcomeType = inferIntegrationOutcomeType(metRuleIds);
 
     return fileResponse({
-      answer: `${application.customerProfile.customerName} changed because ${latestSourceEvent?.eventType ?? "a source event"} was processed from ${latestSourceEvent?.sourceSystem ?? "the integrated source"}. Readiness moved from ${String(latestTrace.previousState.readinessScore)}% to ${String(latestTrace.newState.readinessScore)}%, friction moved from ${String(latestTrace.previousState.frictionScore)} to ${String(latestTrace.newState.frictionScore)}, and the queue moved from ${String(latestTrace.previousState.operatingQueue)} to ${String(latestTrace.newState.operatingQueue)}.`,
+      answer: `${application.customerProfile.customerName} changed because ${latestSourceEvent?.eventType ?? "a source event"} was processed from ${latestSourceEvent?.sourceSystem ?? "the integrated source"}. The event ${outcomeType}. ${changes.length ? `Persisted changes: ${changes.join("; ")}.` : "No material state movement was recorded."}`,
       evidence: [
         latestSourceEvent
           ? `Source event: ${latestSourceEvent.eventType} / ${latestSourceEvent.sourceRecordId}`
           : "Source event persisted.",
+        `Outcome type: ${outcomeType}`,
         latestAuditEvent
           ? `Audit: ${latestAuditEvent.description}`
           : "Decision trace persisted.",

@@ -64,14 +64,24 @@ export function UploadCentrePage() {
     setPreview(previewJsonImport(text));
   }
 
-  function importPreview() {
+  async function importPreview() {
     if (!preview.validApplications.length) {
       setMessage("No valid records are ready to import yet.");
       return;
     }
 
-    importApplications(preview.validApplications, preview.source);
-    setMessage(`${preview.validApplications.length} application(s) imported into local state.`);
+    try {
+      await importApplications(
+        preview.validApplications,
+        preview.source,
+        preview.rows.filter((row) => row.errors.length === 0).map((row) => row.record),
+      );
+      setMessage(`${preview.validApplications.length} application(s) persisted to Supabase and refreshed in the workspace.`);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Supabase import failed.");
+      return;
+    }
+
     setPreview(emptyPreview);
     setCsvText("");
     setJsonText("");
@@ -81,13 +91,13 @@ export function UploadCentrePage() {
     <div className="space-y-8">
       <SectionCard
         eyebrow="Upload Centre"
-        title="Bring new applications into the local operating store"
-        description="Create a file manually, upload CSV or JSON, preview parsed rows, validate required fields, and import valid records without a live database."
+        title="Bring new applications into the Supabase operating store"
+        description="Create a file manually, upload CSV or JSON, preview parsed rows, validate required fields, and persist valid records into normalized Supabase tables with raw-source retention."
       >
         <div className="flex flex-wrap gap-3">
           <DownloadButton value={sampleCsvTemplate} filename="direct-lending-sample.csv" label="Download sample CSV" />
           <DownloadButton value={sampleJsonTemplate} filename="direct-lending-sample.json" label="Download sample JSON" />
-          <StatusPill label="Local state only" tone="blue" />
+          <StatusPill label="Supabase-backed import" tone="green" />
         </div>
         {message ? (
           <p className="mt-4 rounded-2xl bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
@@ -181,8 +191,11 @@ export function UploadCentrePage() {
         <button
           type="button"
           onClick={() => {
-            createApplication(manualInput);
-            setMessage(`Application for ${manualInput.customerName} added to local state.`);
+            void createApplication(manualInput)
+              .then(() => setMessage(`Application for ${manualInput.customerName} persisted to Supabase.`))
+              .catch((error: unknown) =>
+                setMessage(error instanceof Error ? error.message : "Supabase manual import failed."),
+              );
           }}
           className={`mt-5 ${ui.buttonPrimary}`}
         >
@@ -219,7 +232,7 @@ export function UploadCentrePage() {
       <SectionCard
         eyebrow="Preview"
         title="Import preview"
-        description="Row-level validation is shown before anything is written into the local store."
+        description="Row-level validation is shown before records are persisted into normalized Supabase tables."
       >
         {preview.rows.length === 0 ? (
           <EmptyState

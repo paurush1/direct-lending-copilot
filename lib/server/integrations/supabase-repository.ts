@@ -9,6 +9,7 @@ import {
   buildSourceEventRecord,
   createIntegratedDemoSeed,
 } from "@/lib/server/integrations/processor";
+import { integrationDemoScenarios } from "@/lib/server/integrations/scenarios";
 import type {
   IntegratedApplicationRecord,
   IntegratedApplicationSnapshot,
@@ -24,6 +25,7 @@ import type {
   ProcessingStatus,
   SupportedIntegrationEventType,
 } from "@/lib/server/integrations/types";
+import { integratedDemoApplicationIds } from "@/lib/server/integrations/types";
 
 type JsonObject = Record<string, unknown>;
 type Row = Record<string, unknown>;
@@ -220,14 +222,65 @@ async function loadSnapshot(client: SupabaseClient, id: string): Promise<Integra
   };
 }
 
-async function getTableCount(client: SupabaseClient, table: string) {
-  const { count, error } = await client.from(table).select("*", { count: "exact", head: true });
+async function getDemoTableCount(client: SupabaseClient, table: string) {
+  const column = table === "applications" ? "id" : "application_id";
+  const { count, error } = await client
+    .from(table)
+    .select("*", { count: "exact", head: true })
+    .in(column, [...integratedDemoApplicationIds]);
 
   if (error) {
     throw new Error(error.message);
   }
 
   return count ?? 0;
+}
+
+function applicationPayload(application: IntegratedApplicationRecord) {
+  return {
+    id: application.id,
+    customer_name: application.customerName,
+    lifecycle_stage: application.lifecycleStage,
+    operational_status: application.operationalStatus,
+    readiness_score: application.readinessScore,
+    friction_score: application.frictionScore,
+    operating_queue: application.operatingQueue,
+    primary_blocker: application.primaryBlocker,
+    owner_team: application.ownerTeam,
+    days_in_status: application.daysInStatus,
+    valuation_status: application.valuationStatus,
+    updated_at: application.updatedAt,
+  };
+}
+
+function documentPayload(document: IntegratedDocumentRecord) {
+  return {
+    application_id: document.applicationId,
+    document_type: document.documentType,
+    document_name: document.documentName,
+    status: document.status,
+    required: document.required,
+    blocker: document.blocker,
+    source_system: document.sourceSystem,
+    source_record_id: document.sourceRecordId,
+    received_at: document.receivedAt,
+    reviewed_at: document.reviewedAt,
+    updated_at: document.updatedAt,
+  };
+}
+
+function interactionPayload(interaction: IntegratedInteractionRecord) {
+  return {
+    application_id: interaction.applicationId,
+    channel: interaction.channel,
+    interaction_type: interaction.interactionType,
+    summary: interaction.summary,
+    unresolved_question: interaction.unresolvedQuestion,
+    promised_action: interaction.promisedAction,
+    occurred_at: interaction.occurredAt,
+    source_system: interaction.sourceSystem,
+    source_record_id: interaction.sourceRecordId,
+  };
 }
 
 export const supabaseIntegratedRepository: IntegratedRepository = {
@@ -268,16 +321,17 @@ export const supabaseIntegratedRepository: IntegratedRepository = {
 
     const [applications, documents, interactions, sourceEvents, auditEvents, latestProcessed, latestFailed] =
       await Promise.all([
-        getTableCount(client, "applications"),
-        getTableCount(client, "documents"),
-        getTableCount(client, "customer_interactions"),
-        getTableCount(client, "source_events"),
-        getTableCount(client, "audit_events"),
+        getDemoTableCount(client, "applications"),
+        getDemoTableCount(client, "documents"),
+        getDemoTableCount(client, "customer_interactions"),
+        getDemoTableCount(client, "source_events"),
+        getDemoTableCount(client, "audit_events"),
         queryOrThrow(
           client
             .from("source_events")
             .select("*")
             .eq("processing_status", "processed")
+            .in("application_id", [...integratedDemoApplicationIds])
             .order("created_at", { ascending: false })
             .limit(1),
         ),
@@ -286,6 +340,7 @@ export const supabaseIntegratedRepository: IntegratedRepository = {
             .from("source_events")
             .select("*")
             .eq("processing_status", "failed")
+            .in("application_id", [...integratedDemoApplicationIds])
             .order("created_at", { ascending: false })
             .limit(1),
         ),
@@ -312,7 +367,13 @@ export const supabaseIntegratedRepository: IntegratedRepository = {
 
   async getIntegratedApplications() {
     const client = getClient();
-    const applications = await queryOrThrow(client.from("applications").select("id").order("updated_at", { ascending: false }));
+    const applications = await queryOrThrow(
+      client
+        .from("applications")
+        .select("id")
+        .in("id", [...integratedDemoApplicationIds])
+        .order("updated_at", { ascending: false }),
+    );
     const snapshots = await Promise.all(
       (applications ?? []).map((application) => loadSnapshot(client, application.id)),
     );
@@ -533,69 +594,55 @@ export const supabaseIntegratedRepository: IntegratedRepository = {
     } satisfies ProcessSourceEventResult;
   },
 
-  async resetIntegratedScenario() {
+  async resetIntegratedScenario(id) {
     const client = getClient();
-    const seed = createIntegratedDemoSeed();
+    const seed = createIntegratedDemoSeed(id);
 
-    await Promise.all([
-      queryOrThrow(client.from("audit_events").delete().eq("application_id", seed.application.id)),
-      queryOrThrow(client.from("decision_traces").delete().eq("application_id", seed.application.id)),
-      queryOrThrow(client.from("policy_evaluations").delete().eq("application_id", seed.application.id)),
-      queryOrThrow(client.from("source_events").delete().eq("application_id", seed.application.id)),
-      queryOrThrow(client.from("customer_interactions").delete().eq("application_id", seed.application.id)),
-      queryOrThrow(client.from("documents").delete().eq("application_id", seed.application.id)),
-    ]);
+    await queryOrThrow(
+      client.from("audit_events").delete().eq("application_id", seed.application.id),
+    );
+    await queryOrThrow(
+      client.from("decision_traces").delete().eq("application_id", seed.application.id),
+    );
+    await queryOrThrow(
+      client.from("policy_evaluations").delete().eq("application_id", seed.application.id),
+    );
+    await queryOrThrow(
+      client.from("source_events").delete().eq("application_id", seed.application.id),
+    );
+    await queryOrThrow(
+      client.from("customer_interactions").delete().eq("application_id", seed.application.id),
+    );
+    await queryOrThrow(
+      client.from("documents").delete().eq("application_id", seed.application.id),
+    );
 
-    await queryOrThrow(client.from("applications").delete().eq("id", seed.application.id));
     await queryOrThrow(
-      client.from("applications").insert({
-        id: seed.application.id,
-        customer_name: seed.application.customerName,
-        lifecycle_stage: seed.application.lifecycleStage,
-        operational_status: seed.application.operationalStatus,
-        readiness_score: seed.application.readinessScore,
-        friction_score: seed.application.frictionScore,
-        operating_queue: seed.application.operatingQueue,
-        primary_blocker: seed.application.primaryBlocker,
-        owner_team: seed.application.ownerTeam,
-        days_in_status: seed.application.daysInStatus,
-        valuation_status: seed.application.valuationStatus,
-        updated_at: seed.application.updatedAt,
-      }),
+      client.from("applications").upsert(applicationPayload(seed.application)),
     );
-    await queryOrThrow(
-      client.from("documents").insert(
-        seed.documents.map((document) => ({
-          application_id: document.applicationId,
-          document_type: document.documentType,
-          document_name: document.documentName,
-          status: document.status,
-          required: document.required,
-          blocker: document.blocker,
-          source_system: document.sourceSystem,
-          source_record_id: document.sourceRecordId,
-          received_at: document.receivedAt,
-          reviewed_at: document.reviewedAt,
-          updated_at: document.updatedAt,
-        })),
-      ),
-    );
-    await queryOrThrow(
-      client.from("customer_interactions").insert(
-        seed.interactions.map((interaction) => ({
-          application_id: interaction.applicationId,
-          channel: interaction.channel,
-          interaction_type: interaction.interactionType,
-          summary: interaction.summary,
-          unresolved_question: interaction.unresolvedQuestion,
-          promised_action: interaction.promisedAction,
-          occurred_at: interaction.occurredAt,
-          source_system: interaction.sourceSystem,
-          source_record_id: interaction.sourceRecordId,
-        })),
-      ),
-    );
+
+    if (seed.documents.length > 0) {
+      await queryOrThrow(
+        client.from("documents").insert(seed.documents.map(documentPayload)),
+      );
+    }
+
+    if (seed.interactions.length > 0) {
+      await queryOrThrow(
+        client.from("customer_interactions").insert(seed.interactions.map(interactionPayload)),
+      );
+    }
 
     return (await loadSnapshot(client, seed.application.id)) ?? seed;
+  },
+
+  async resetAllIntegratedScenarios() {
+    const snapshots: IntegratedApplicationSnapshot[] = [];
+
+    for (const scenario of integrationDemoScenarios) {
+      snapshots.push(await this.resetIntegratedScenario(scenario.applicationId));
+    }
+
+    return snapshots;
   },
 };

@@ -1,6 +1,19 @@
 import type { DocumentStatus, LifecycleStage, OperationalStatus } from "@/lib/types";
 
 export const integratedDemoApplicationId = "APP-INTEGRATION-DEMO-001";
+export const integratedDemoApplicationIds = [
+  "APP-INTEGRATION-DEMO-001",
+  "APP-INTEGRATION-DEMO-002",
+  "APP-INTEGRATION-DEMO-003",
+  "APP-INTEGRATION-DEMO-004",
+] as const;
+
+export type IntegratedDemoApplicationId = (typeof integratedDemoApplicationIds)[number];
+export type ExpectedOutcomeType =
+  | "blocker-resolved"
+  | "partial-progress"
+  | "third-party-completed"
+  | "friction-escalated";
 
 export type IntegrationDataMode = "local" | "hybrid";
 export type ProcessingStatus = "processed" | "already_processed" | "failed";
@@ -122,6 +135,9 @@ export interface IntegratedApplicationState {
   operatingQueue: string;
   primaryBlocker: string | null;
   documentStatus: DocumentStatus | null;
+  documentStatuses: Record<string, DocumentStatus>;
+  valuationStatus: string | null;
+  interactionCount: number;
   updatedAt: string;
 }
 
@@ -185,5 +201,6 @@ export interface IntegratedRepository {
   getDecisionTracesForApplication(id: string): Promise<IntegratedDecisionTraceRecord[]>;
   getAuditEventsForApplication(id: string): Promise<IntegratedAuditEventRecord[]>;
   processSourceEvent(event: IntegrationEventInput): Promise<ProcessSourceEventResult>;
-  resetIntegratedScenario(): Promise<IntegratedApplicationSnapshot>;
+  resetIntegratedScenario(id?: string): Promise<IntegratedApplicationSnapshot>;
+  resetAllIntegratedScenarios(): Promise<IntegratedApplicationSnapshot[]>;
 }

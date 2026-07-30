@@ -9,6 +9,7 @@ import {
 } from "@/lib/lifecycle";
 import { evaluatePolicyPack } from "@/lib/policy-pack";
 import { scoreFriction, scoreReadiness } from "@/lib/scoring";
+import { frictionLabelForScore, readinessLabelForScore } from "@/lib/scoring-engine";
 import type {
   ApplicationStage,
   ApplicationWorkspace,
@@ -18,7 +19,6 @@ import type {
   DocumentChecklistItem,
   EmploymentType,
   ExistingCustomerStatus,
-  FrictionAssessment,
   FrictionLevel,
   IncomeType,
   LoanPurpose,
@@ -26,7 +26,6 @@ import type {
   NoteType,
   OccupancyType,
   RepaymentType,
-  ReadinessAssessment,
   SupportNote,
   ValuationStatus,
 } from "@/lib/types";
@@ -891,7 +890,7 @@ function baseScenarioApplications(): BaseApplication[] {
     }),
   );
 
-  for (let index = 3; index < 60; index += 1) {
+  for (let index = 3; index < 15; index += 1) {
     const scenario = scenarios[index % scenarios.length];
     const joint = scenario.applicantType === "Joint";
     const customerName = nameForIndex(index, joint);
@@ -965,34 +964,6 @@ export function createImportedApplication(input: ManualApplicationInput, sourceT
     existingCustomerStatus: "New to lender",
     sourceTag,
   });
-}
-
-function readinessLabelForScore(score: number): ReadinessAssessment["label"] {
-  if (score >= 80) {
-    return "Lending review ready";
-  }
-
-  if (score >= 60) {
-    return "Customer action required";
-  }
-
-  return "Not ready";
-}
-
-function frictionLabelForScore(score: number): FrictionAssessment["label"] {
-  if (score >= 75) {
-    return "At risk of abandonment";
-  }
-
-  if (score >= 55) {
-    return "High friction";
-  }
-
-  if (score >= 30) {
-    return "Moderate friction";
-  }
-
-  return "Low friction";
 }
 
 export function deriveApplication(application: BaseApplication): ApplicationWorkspace {
