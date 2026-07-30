@@ -74,7 +74,7 @@ export function ApplicationDetailPage({
     return (
       <EmptyState
         title="Application not found"
-        description="This application may not exist in the current Supabase workspace. Try returning to the workbench or re-importing data."
+        description="This application may not exist in the current operating workspace. Try returning to the workbench or re-importing data."
         ctaHref="/applications"
         ctaLabel="Back to Applications Workbench"
       />
@@ -250,7 +250,7 @@ export function ApplicationDetailPage({
         description="Concise ingestion context for this application. Raw payloads and advanced lineage stay outside the primary summary."
       >
         <div id="source" className="grid gap-4 md:grid-cols-2 xl:grid-cols-5">
-          <OverviewStat label="Source system" value={application.sourceTag ?? "Supabase foundation"} />
+          <OverviewStat label="Source system" value={application.sourceTag ?? "Connected source"} />
           <OverviewStat label="Source application ID" value={application.id} />
           <OverviewStat label="Ingestion run" value={application.integratedMetadata?.sourceEvents[0]?.id ?? "Foundation import"} />
           <OverviewStat label="Last synchronized" value={application.integratedMetadata?.lastSyncedAt ? formatDate(application.integratedMetadata.lastSyncedAt) : formatDate(application.lastCustomerActivityDate)} />

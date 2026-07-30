@@ -985,7 +985,7 @@ export function deriveApplication(application: BaseApplication): ApplicationWork
             ? calculatedReadiness.mustHappenNext
             : ["Human reviewer confirms the file is ready for lending review handoff."],
         evidence: [
-          `Persisted integration readiness score: ${persistedState.readinessScore}%.`,
+          `Current operating readiness score: ${persistedState.readinessScore}%.`,
           ...calculatedReadiness.evidence.slice(0, 3),
         ],
       }
@@ -995,7 +995,7 @@ export function deriveApplication(application: BaseApplication): ApplicationWork
         ...calculatedFriction,
         score: persistedState.frictionScore,
         label: frictionLabelForScore(persistedState.frictionScore),
-        primaryReason: `Persisted integration friction score: ${persistedState.frictionScore}.`,
+        primaryReason: `Current operating friction score: ${persistedState.frictionScore}.`,
       }
     : calculatedFriction;
   const nextBestActions = aiProvider
@@ -1004,7 +1004,7 @@ export function deriveApplication(application: BaseApplication): ApplicationWork
       ...action,
       title: persistedState?.recommendedAction ?? action.title,
       reason: persistedState
-        ? `Latest persisted rules placed this file in ${persistedState.operatingQueue}.`
+        ? `Latest operating rules place this file in ${persistedState.operatingQueue}.`
         : action.reason,
       status: normalizedApplication.actionOverrides?.[action.id] ?? action.status,
     }));

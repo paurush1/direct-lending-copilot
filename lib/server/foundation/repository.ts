@@ -296,6 +296,8 @@ function sourceTagFromFoundation(row: Row): DataSource {
 }
 
 function inputFromFoundationRow(row: Row): ManualApplicationInput {
+  const primaryBlocker = text(row.primary_blocker, "No primary blocker recorded.");
+
   return {
     customerName: text(row.customer_name, "Unknown customer"),
     applicantType: "Single",
@@ -310,14 +312,52 @@ function inputFromFoundationRow(row: Row): ManualApplicationInput {
     readinessScore: numberValue(row.readiness_score, 0),
     frictionScore: numberValue(row.friction_score, 0),
     valuationStatus: valuationStatusFromFoundation(row),
-    primaryBlocker: text(row.primary_blocker, "No primary blocker recorded."),
-    nextBestAction: "Review the persisted Supabase application record and confirm the next operational step.",
-    missingDocuments: text(row.primary_blocker).toLowerCase().includes("missing")
-      ? text(row.primary_blocker).replace(/ missing$/i, "")
+    primaryBlocker,
+    nextBestAction: recommendedActionFromFoundationRow(row),
+    missingDocuments: primaryBlocker.toLowerCase().includes("missing")
+      ? primaryBlocker.replace(/ missing$/i, "")
       : "",
-    supportNotes: text(row.primary_blocker, "Persisted Supabase record."),
+    supportNotes: primaryBlocker === "No primary blocker recorded."
+      ? "Latest source update has no primary blocker recorded."
+      : primaryBlocker,
     contactCount: numberValue(row.contact_count, 1),
   };
+}
+
+function recommendedActionFromFoundationRow(row: Row) {
+  const operatingQueue = text(row.operating_queue);
+  const operationalStatus = text(row.operational_status);
+  const primaryBlocker = text(row.primary_blocker);
+
+  if (operatingQueue.toLowerCase().includes("ready for lending review")) {
+    return "Confirm the evidence pack and hand the file to lending review.";
+  }
+
+  if (operatingQueue.toLowerCase().includes("rescue")) {
+    return "Prioritise customer follow-up to resolve the blocker and protect application momentum.";
+  }
+
+  if (operatingQueue.toLowerCase().includes("documents")) {
+    return "Send targeted evidence guidance and confirm the outstanding documents.";
+  }
+
+  if (operatingQueue.toLowerCase().includes("customer action")) {
+    return "Clarify the customer action required and provide a concise next-step message.";
+  }
+
+  if (operatingQueue.toLowerCase().includes("valuation")) {
+    return "Confirm valuation timing and explain the next operational milestone to the customer.";
+  }
+
+  if (operationalStatus.toLowerCase().includes("ready")) {
+    return "Prepare the file for the next lending operations handoff.";
+  }
+
+  if (primaryBlocker) {
+    return `Resolve blocker: ${primaryBlocker}.`;
+  }
+
+  return "Review the file and confirm the next customer or lending-team action.";
 }
 
 function mapFoundationRowToApplication(row: Row): BaseApplication {
@@ -338,7 +378,7 @@ function mapFoundationRowToApplication(row: Row): BaseApplication {
       readinessScore: numberValue(row.readiness_score, application.persistedOperatingState?.readinessScore ?? 0),
       frictionScore: numberValue(row.friction_score, application.persistedOperatingState?.frictionScore ?? 0),
       operatingQueue: text(row.operating_queue, application.persistedOperatingState?.operatingQueue ?? "All active applications"),
-      recommendedAction: "Persisted Supabase record loaded from normalized core tables.",
+      recommendedAction: recommendedActionFromFoundationRow(row),
     },
     integratedMetadata: {
       sourceEvents: [],

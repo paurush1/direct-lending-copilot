@@ -99,7 +99,7 @@ export function OverviewPage({ copilotConfig }: { copilotConfig: CopilotConfig }
       <SectionCard
         eyebrow="Portfolio snapshot"
         title="Current operating metrics"
-        description="Computed from the current local application dataset."
+        description="Computed from the current operating portfolio."
       >
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-3">
           {metrics.map((metric) => (

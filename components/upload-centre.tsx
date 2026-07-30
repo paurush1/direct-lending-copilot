@@ -76,9 +76,9 @@ export function UploadCentrePage() {
         preview.source,
         preview.rows.filter((row) => row.errors.length === 0).map((row) => row.record),
       );
-      setMessage(`${preview.validApplications.length} application(s) persisted to Supabase and refreshed in the workspace.`);
+      setMessage(`${preview.validApplications.length} application(s) saved and refreshed in the workspace.`);
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Supabase import failed.");
+      setMessage(error instanceof Error ? error.message : "Application import failed.");
       return;
     }
 
@@ -91,13 +91,13 @@ export function UploadCentrePage() {
     <div className="space-y-8">
       <SectionCard
         eyebrow="Upload Centre"
-        title="Bring new applications into the Supabase operating store"
-        description="Create a file manually, upload CSV or JSON, preview parsed rows, validate required fields, and persist valid records into normalized Supabase tables with raw-source retention."
+        title="Bring new applications into the operating store"
+        description="Create a file manually, upload CSV or JSON, preview parsed rows, validate required fields, and save valid records with raw-source retention."
       >
         <div className="flex flex-wrap gap-3">
           <DownloadButton value={sampleCsvTemplate} filename="direct-lending-sample.csv" label="Download sample CSV" />
           <DownloadButton value={sampleJsonTemplate} filename="direct-lending-sample.json" label="Download sample JSON" />
-          <StatusPill label="Supabase-backed import" tone="green" />
+          <StatusPill label="Persistent import" tone="green" />
         </div>
         {message ? (
           <p className="mt-4 rounded-2xl bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
@@ -192,9 +192,9 @@ export function UploadCentrePage() {
           type="button"
           onClick={() => {
             void createApplication(manualInput)
-              .then(() => setMessage(`Application for ${manualInput.customerName} persisted to Supabase.`))
+              .then(() => setMessage(`Application for ${manualInput.customerName} saved to the workspace.`))
               .catch((error: unknown) =>
-                setMessage(error instanceof Error ? error.message : "Supabase manual import failed."),
+                setMessage(error instanceof Error ? error.message : "Manual application import failed."),
               );
           }}
           className={`mt-5 ${ui.buttonPrimary}`}
@@ -232,7 +232,7 @@ export function UploadCentrePage() {
       <SectionCard
         eyebrow="Preview"
         title="Import preview"
-        description="Row-level validation is shown before records are persisted into normalized Supabase tables."
+        description="Row-level validation is shown before records are saved into the operating workspace."
       >
         {preview.rows.length === 0 ? (
           <EmptyState

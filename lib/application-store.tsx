@@ -186,12 +186,12 @@ export function ApplicationStoreProvider({ children }: { children: ReactNode }) 
         });
 
         if (!response.ok) {
-          throw new Error("Supabase manual application import failed.");
+          throw new Error("Manual application import failed.");
         }
         const payload = await response.json();
 
         if (!payload.committed) {
-          throw new Error("Supabase manual application import did not commit.");
+          throw new Error("Manual application import did not commit.");
         }
 
         await refreshIntegratedApplication();
@@ -213,12 +213,12 @@ export function ApplicationStoreProvider({ children }: { children: ReactNode }) 
         });
 
         if (!response.ok) {
-          throw new Error("Supabase file import failed.");
+          throw new Error("File import failed.");
         }
         const payload = await response.json();
 
         if (!payload.committed) {
-          throw new Error("Supabase file import did not commit.");
+          throw new Error("File import did not commit.");
         }
 
         await refreshIntegratedApplication();

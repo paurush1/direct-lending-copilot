@@ -10,12 +10,12 @@ export default async function ProductsPage() {
   const selectedProduct = view.products[0];
 
   if (!selectedProduct) {
-    return (
-      <SectionCard
-        eyebrow="Product requirements"
-        title="No product requirements are available yet"
-        description="Run the Supabase seed or product ingestion pipeline to populate governed public product requirements."
-      >
+      return (
+        <SectionCard
+          eyebrow="Product requirements"
+          title="No product requirements are available yet"
+          description="Run the product source refresh to populate governed public product requirements."
+        >
         <p className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-950">
           Public product fit remains separate from credit policy and does not produce approval or decline.
         </p>
@@ -32,7 +32,7 @@ export default async function ProductsPage() {
       <SectionCard
         eyebrow="Product requirements"
         title={`${selectedProduct.brandName} · ${selectedProduct.productName}`}
-        description="A contextual, Supabase-backed view of public product facts used for operational product-fit guidance. This is not internal credit policy and does not approve or decline an application."
+        description="A contextual view of public product facts used for operational product-fit guidance. This is not internal credit policy and does not approve or decline an application."
       >
         <div className="grid gap-4 xl:grid-cols-[1.1fr_0.9fr]">
           <div className="rounded-[1.5rem] border border-slate-300 bg-slate-50 p-5">

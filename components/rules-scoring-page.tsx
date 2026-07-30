@@ -25,7 +25,7 @@ type RulesTab = "library" | "test" | "portfolio" | "release";
 
 const tabs: Array<{ id: RulesTab; label: string; description: string }> = [
   { id: "library", label: "Rule library", description: "Governed public, readiness, friction and workflow rules." },
-  { id: "test", label: "Test application", description: "Run active rules against a Supabase-backed application with temporary overrides." },
+  { id: "test", label: "Test application", description: "Run active rules against a live application with temporary overrides." },
   { id: "portfolio", label: "Portfolio simulation", description: "Preview draft rule-set impact without mutating application data." },
   { id: "release", label: "Release management", description: "Maker-checker release controls, effective dating and rollback." },
 ];
@@ -178,7 +178,7 @@ function TestApplicationTab({ applications }: { applications: ReturnType<typeof 
     <SectionCard
       eyebrow="Test application"
       title="Application rule test"
-      description="Temporary overrides are evaluated in memory only. They do not persist to Supabase or the browser store."
+      description="Temporary overrides are evaluated in memory only. They do not change operating records or the browser store."
     >
       <div className="grid gap-5 xl:grid-cols-[0.8fr_1.2fr]">
         <div className="space-y-4">
